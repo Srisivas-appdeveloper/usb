@@ -183,7 +183,8 @@ rm full.img exact.iso one-cluster.iso
 
 step "4. Drives made by Ventoy's own installer"
 mkdir -p ventoy
-tar -xzf "$archive" -C ventoy --strip-components=1
+# The archive holds everything under ./ventoy-VERSION/.
+tar -xzf "$archive" -C ventoy --strip-components=2
 # install_with_ventoy STICK FLAGS...
 install_with_ventoy() {
     local stick="$1"
