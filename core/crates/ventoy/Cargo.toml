@@ -1,0 +1,23 @@
+[package]
+name = "bootpilot_ventoy"
+description = "Turning a drive into a Ventoy multiboot drive and managing the images on it."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bootpilot_disk.workspace = true
+bootpilot_usbio.workspace = true
+flate2 = "1.1"
+lzma-rs = "0.3"
+sha2.workspace = true
+tar = { version = "0.4", default-features = false }
+thiserror.workspace = true
+
+[features]
+# Exposes test helpers to other crates' tests.
+testing = []
+
+[dev-dependencies]
+tempfile.workspace = true

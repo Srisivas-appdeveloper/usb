@@ -24,9 +24,12 @@ pub extern "system" fn Java_org_bootpilot_app_FlashService_nativeJobStatus(
         return -1;
     };
     let phase = match event.state {
-        JobState::Queued => 0,
+        // The service shows two kinds of screen before the result: waiting
+        // (nothing written yet) and working. The steps that prepare a drive
+        // count as working.
+        JobState::Queued | JobState::VerifyingDownload => 0,
         JobState::AwaitingConfirm => 1,
-        JobState::Writing => 2,
+        JobState::Partitioning | JobState::Formatting | JobState::Writing => 2,
         JobState::VerifyingWrite => 3,
         JobState::Done => 4,
         JobState::Failed => 5,

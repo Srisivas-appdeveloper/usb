@@ -9,36 +9,25 @@
 //! 4. Only then is the first block written.
 //! 5. Every byte written is read back and compared by SHA-256.
 
-use std::collections::VecDeque;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::SeekFrom;
 use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bootpilot_usbio::guard::{self, Eligibility};
-use bootpilot_usbio::{BlockDevice, DeviceError};
+use bootpilot_usbio::BlockDevice;
 use sha2::{Digest, Sha256};
 
 use crate::control::{confirmation_code, JobControl};
 use crate::state::{DeviceIdentity, PersistedJob, StateStore};
+use crate::support::{
+    device_failure, hex, image_error, new_event, with_retries, Meter, CHUNK_BYTES,
+    DEFAULT_RETRY_DELAY, SECTOR,
+};
+pub use crate::support::{EventSink, ImageSource};
 use crate::types::{ConfirmPrompt, ErrorCode, JobError, JobEvent, JobState};
 
-/// Bytes moved per write or read-back step, and the unit of retry.
-pub const CHUNK_BYTES: usize = 1 << 20;
-
-const SECTOR: usize = 512;
 const IMAGE_HEAD_BYTES: u64 = 1 << 20;
 const DEFAULT_CHECKPOINT_BYTES: u64 = 64 << 20;
-const IO_ATTEMPTS: u32 = 3;
-const DEFAULT_RETRY_DELAY: Duration = Duration::from_millis(500);
-const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
-const SPEED_WINDOW: Duration = Duration::from_secs(5);
-
-/// A seekable image, typically a file.
-pub trait ImageSource: Read + Seek + Send {}
-impl<T: Read + Seek + Send> ImageSource for T {}
-
-pub type EventSink = Arc<dyn Fn(JobEvent) + Send + Sync>;
 
 pub struct FlashJob {
     pub job_id: String,
@@ -259,7 +248,7 @@ impl Run {
                 let padded = len.next_multiple_of(SECTOR);
                 buf[len..padded].fill(0);
                 let lba = offset / SECTOR as u64;
-                self.with_retries(ErrorCode::UsbWriteFailed, lba, || {
+                with_retries(self.job.retry_delay, ErrorCode::UsbWriteFailed, lba, || {
                     device.write_blocks(lba, &buf[..padded])
                 })?;
             }
@@ -307,7 +296,7 @@ impl Run {
             let len = (image_len - offset).min(CHUNK_BYTES as u64) as usize;
             let padded = len.next_multiple_of(SECTOR);
             let lba = offset / SECTOR as u64;
-            self.with_retries(ErrorCode::UsbReadFailed, lba, || {
+            with_retries(self.job.retry_delay, ErrorCode::UsbReadFailed, lba, || {
                 device.read_blocks(lba, &mut buf[..padded])
             })?;
             hasher.update(&buf[..len]);
@@ -321,36 +310,6 @@ impl Run {
             }
         }
         Ok(Some(hex(&hasher.finalize())))
-    }
-
-    /// Runs one chunk transfer, retrying transient failures. A detached or
-    /// write-protected device is reported at once: retrying cannot help.
-    fn with_retries(
-        &self,
-        code: ErrorCode,
-        lba: u64,
-        mut transfer: impl FnMut() -> Result<(), DeviceError>,
-    ) -> Result<(), JobError> {
-        let mut attempt = 1;
-        loop {
-            match transfer() {
-                Ok(()) => return Ok(()),
-                Err(error @ (DeviceError::Detached | DeviceError::WriteProtected)) => {
-                    return Err(device_failure(code, &format!("block {lba}"), &error));
-                }
-                Err(error) if attempt == IO_ATTEMPTS => {
-                    return Err(device_failure(
-                        code,
-                        &format!("block {lba}, attempt {attempt}"),
-                        &error,
-                    ));
-                }
-                Err(_) => {
-                    attempt += 1;
-                    thread::sleep(self.job.retry_delay);
-                }
-            }
-        }
     }
 
     fn finish(mut self, outcome: Result<Outcome, JobError>) -> JobState {
@@ -415,22 +374,7 @@ impl Run {
     }
 
     fn event(&self, state: JobState, bytes_done: u64, bytes_total: u64) -> JobEvent {
-        JobEvent {
-            job_id: self.job.job_id.clone(),
-            state,
-            progress: if bytes_total == 0 {
-                0.0
-            } else {
-                bytes_done as f64 / bytes_total as f64
-            },
-            bytes_done,
-            bytes_total,
-            speed_bps: 0,
-            eta_s: None,
-            message: None,
-            confirm: None,
-            error: None,
-        }
+        new_event(&self.job.job_id, state, bytes_done, bytes_total)
     }
 
     fn emit(&self, state: JobState, bytes_done: u64, bytes_total: u64, message: Option<String>) {
@@ -447,75 +391,6 @@ fn read_image_head(image: &mut dyn ImageSource, image_len: u64) -> Result<Vec<u8
     Ok(head)
 }
 
-fn image_error(error: std::io::Error) -> JobError {
-    JobError::new(ErrorCode::ImageReadFailed, error.to_string())
-}
-
-/// Classifies a device failure. `fallback` is the code for errors that are
-/// neither a disconnect nor write protection.
-fn device_failure(fallback: ErrorCode, context: &str, error: &DeviceError) -> JobError {
-    let code = match error {
-        DeviceError::Detached => ErrorCode::UsbDetached,
-        DeviceError::WriteProtected => ErrorCode::UsbWriteProtected,
-        _ => fallback,
-    };
-    JobError::new(code, format!("{context}: {error}"))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// Rate-limits progress events and derives speed and time remaining from a
-/// sliding window of recent samples.
-struct Meter {
-    total: u64,
-    samples: VecDeque<(Instant, u64)>,
-    last_report: Option<Instant>,
-}
-
-impl Meter {
-    fn new(total: u64) -> Self {
-        Meter {
-            total,
-            samples: VecDeque::new(),
-            last_report: None,
-        }
-    }
-
-    /// Records progress and returns `(bytes per second, seconds remaining)`
-    /// when an event is due.
-    fn sample(&mut self, done: u64) -> Option<(u64, Option<u64>)> {
-        let now = Instant::now();
-        self.samples.push_back((now, done));
-        while self
-            .samples
-            .front()
-            .is_some_and(|(time, _)| now.duration_since(*time) > SPEED_WINDOW)
-        {
-            self.samples.pop_front();
-        }
-
-        let due = self
-            .last_report
-            .is_none_or(|last| now.duration_since(last) >= PROGRESS_INTERVAL);
-        if !due && done != self.total {
-            return None;
-        }
-        self.last_report = Some(now);
-
-        let (oldest_time, oldest_done) = *self.samples.front()?;
-        let elapsed = now.duration_since(oldest_time).as_secs_f64();
-        let speed_bps = if elapsed > 0.0 {
-            ((done - oldest_done) as f64 / elapsed) as u64
-        } else {
-            0
-        };
-        let eta_s = (speed_bps > 0).then(|| (self.total - done).div_ceil(speed_bps));
-        Some((speed_bps, eta_s))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -527,91 +402,7 @@ mod tests {
     use bootpilot_disk::EmulatedBlockDevice;
     use bootpilot_usbio::DeviceFacts;
 
-    const MIB: usize = 1 << 20;
-
-    fn facts(capacity_bytes: u64) -> DeviceFacts {
-        DeviceFacts {
-            vendor: "Emulated".into(),
-            product: "Stick".into(),
-            block_size: 512,
-            block_count: capacity_bytes / 512,
-            removable: true,
-        }
-    }
-
-    /// A deterministic image with a boot signature and non-repeating body.
-    fn image(len: usize) -> Vec<u8> {
-        let mut state = 0x2545_F491u32;
-        let mut data: Vec<u8> = (0..len)
-            .map(|_| {
-                state ^= state << 13;
-                state ^= state >> 17;
-                state ^= state << 5;
-                state as u8
-            })
-            .collect();
-        data[510] = 0x55;
-        data[511] = 0xAA;
-        data
-    }
-
-    /// What a test wants the device to do wrong.
-    #[derive(Default)]
-    struct Faults {
-        /// Fail this write call (1-based) once with a transient error.
-        transient_write: Option<u32>,
-        /// Report a disconnect from this write call (1-based) onwards.
-        detach_at_write: Option<u32>,
-        /// Silently store a wrong byte in this write call (1-based).
-        corrupt_write: Option<u32>,
-        /// Fail every read with a transient error.
-        failing_reads: bool,
-    }
-
-    struct FaultyDevice {
-        inner: EmulatedBlockDevice,
-        faults: Faults,
-        writes: u32,
-        written_lbas: Arc<Mutex<Vec<u64>>>,
-    }
-
-    impl BlockDevice for FaultyDevice {
-        fn facts(&self) -> &DeviceFacts {
-            self.inner.facts()
-        }
-
-        fn read_blocks(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), DeviceError> {
-            if self.faults.failing_reads {
-                return Err(DeviceError::Timeout("READ(10)"));
-            }
-            self.inner.read_blocks(lba, buf)
-        }
-
-        fn write_blocks(&mut self, lba: u64, data: &[u8]) -> Result<(), DeviceError> {
-            self.writes += 1;
-            if self
-                .faults
-                .detach_at_write
-                .is_some_and(|at| self.writes >= at)
-            {
-                return Err(DeviceError::Detached);
-            }
-            if self.faults.transient_write == Some(self.writes) {
-                return Err(DeviceError::Timeout("WRITE(10)"));
-            }
-            self.written_lbas.lock().unwrap().push(lba);
-            if self.faults.corrupt_write == Some(self.writes) {
-                let mut corrupted = data.to_vec();
-                corrupted[100] ^= 0x01;
-                return self.inner.write_blocks(lba, &corrupted);
-            }
-            self.inner.write_blocks(lba, data)
-        }
-
-        fn flush(&mut self) -> Result<(), DeviceError> {
-            self.inner.flush()
-        }
-    }
+    use crate::test_support::{facts, image, Faults, FaultyDevice, MIB};
 
     /// One emulated drive plus the phone-side state directory.
     struct Bench {
