@@ -1,7 +1,11 @@
 /// How the image ends up on the drive. Mirrors the `mode` field of the
-/// spec's plan.json; raw writing is the only mode that exists so far.
+/// spec's plan.json.
 enum PlanMode {
-  raw('a single bootable drive');
+  /// The image is written over the whole drive.
+  raw('a single bootable drive'),
+
+  /// The drive is a Ventoy drive and the image is one file on it.
+  multiboot('a multiboot drive');
 
   const PlanMode(this.phrase);
 
@@ -32,7 +36,8 @@ class PlanSentence {
 
   final PlanMode mode;
 
-  /// Whether this plan continues an interrupted flash.
+  /// Whether this plan continues an interrupted flash. Only a raw flash
+  /// can be resumed, so the mode is not part of that sentence.
   final bool resuming;
 
   static const imagePlaceholder = 'an image';
@@ -40,9 +45,10 @@ class PlanSentence {
 
   String get opening => resuming ? 'Resume putting' : 'Put';
 
-  String get closing => resuming ? 'where it stopped.' : 'as ${mode.phrase}.';
-
   /// The whole sentence as plain text, for screen readers.
-  String get spoken =>
-      '$opening ${imageName ?? imagePlaceholder} on ${driveName ?? drivePlaceholder} $closing';
+  String get spoken {
+    final ending = resuming ? 'where it stopped' : 'as ${mode.phrase}';
+    return '$opening ${imageName ?? imagePlaceholder} on '
+        '${driveName ?? drivePlaceholder} $ending.';
+  }
 }

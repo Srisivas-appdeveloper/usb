@@ -20,6 +20,8 @@ const image = PickedImage(
 DeviceReport report({
   String? blockedReason,
   List<String> warnings = const [],
+  Library? multiboot,
+  String? libraryProblem,
 }) => DeviceReport(
   vendor: 'SanDisk',
   product: 'Ultra',
@@ -30,6 +32,24 @@ DeviceReport report({
   removable: blockedReason == null,
   blockedReason: blockedReason,
   warnings: warnings,
+  multiboot: multiboot,
+  libraryProblem: libraryProblem,
+);
+
+/// A multiboot drive holding two images.
+const library = Library(
+  images: [
+    LibraryItem(name: 'ubuntu.iso', bytes: 6200000000),
+    LibraryItem(name: 'Win11.iso', bytes: 5800000000),
+  ],
+  freeBytes: 18700000000,
+  totalBytes: 30700000000,
+);
+
+const ventoyArchive = PickedImage(
+  uri: 'content://downloads/ventoy',
+  name: 'ventoy-1.1.18-linux.tar.gz',
+  sizeBytes: 20320548,
 );
 
 JobEvent jobEvent(
@@ -136,6 +156,45 @@ class FakeCore implements CoreApi {
     calls.add('startRawFlash $usbFd $imageFd $imageName');
     return 'j_1';
   }
+
+  @override
+  Future<String> startMultiboot({
+    required int usbFd,
+    required int imageFd,
+    required String imageName,
+    int? ventoyArchiveFd,
+  }) async {
+    calls.add(
+      'startMultiboot $usbFd $imageFd $imageName '
+      '${ventoyArchiveFd == null ? 'add' : 'setup'}',
+    );
+    return 'j_1';
+  }
+
+  @override
+  Future<Library> deleteLibraryImage({
+    required int usbFd,
+    required String name,
+  }) async {
+    calls.add('deleteLibraryImage $name');
+    final left = Library(
+      images: [
+        for (final image in nextReport.multiboot!.images)
+          if (image.name != name) image,
+      ],
+      freeBytes: nextReport.multiboot!.freeBytes,
+      totalBytes: nextReport.multiboot!.totalBytes,
+    );
+    nextReport = report(multiboot: left);
+    return left;
+  }
+
+  @override
+  VentoyRelease ventoyRelease() => const VentoyRelease(
+    version: '1.1.18',
+    fileName: 'ventoy-1.1.18-linux.tar.gz',
+    url: 'https://example.invalid/ventoy-1.1.18-linux.tar.gz',
+  );
 
   @override
   Future<String> resumeFlash({required int usbFd, required int imageFd}) async {

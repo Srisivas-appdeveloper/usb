@@ -87,7 +87,7 @@ pub struct DeviceReport {
     pub blocked_reason: Option<String>,
     pub warnings: Vec<String>,
     /// The images on the drive, when it is a multiboot (Ventoy) drive.
-    pub library: Option<Library>,
+    pub multiboot: Option<Library>,
     /// Set when the drive is laid out as a multiboot drive but its images
     /// cannot be read; says why.
     pub library_problem: Option<String>,
@@ -335,7 +335,7 @@ pub fn probe_usb(usb_fd: i32) -> Result<DeviceReport, ApiError> {
         removable: facts.removable,
         blocked_reason,
         warnings,
-        library,
+        multiboot: library,
         library_problem,
     })
 }

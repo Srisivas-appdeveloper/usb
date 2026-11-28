@@ -24,7 +24,19 @@ jobs:
           components: rustfmt, clippy
       - run: cargo fmt --all -- --check
       - run: cargo clippy --all-targets --locked -- -D warnings
+      # The exFAT tests have the system's checker examine every volume, and
+      # the Ventoy tests unpack the real release.
+      - name: Install the exFAT checker and fetch the pinned Ventoy release
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y exfatprogs
+          curl -fL --retry 3 -o "$RUNNER_TEMP/ventoy.tar.gz" \
+            https://github.com/ventoy/Ventoy/releases/download/v1.1.18/ventoy-1.1.18-linux.tar.gz
       - run: cargo test --locked
+        env:
+          BOOTPILOT_REQUIRE_FSCK: 1
+          BOOTPILOT_VENTOY_ARCHIVE: ${{ runner.temp }}/ventoy.tar.gz
 
   app:
     name: Flutter app

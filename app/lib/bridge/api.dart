@@ -187,7 +187,7 @@ class DeviceReport {
   final List<String> warnings;
 
   /// The images on the drive, when it is a multiboot (Ventoy) drive.
-  final Library? library_;
+  final Library? multiboot;
 
   /// Set when the drive is laid out as a multiboot drive but its images
   /// cannot be read; says why.
@@ -203,7 +203,7 @@ class DeviceReport {
     required this.removable,
     this.blockedReason,
     required this.warnings,
-    this.library_,
+    this.multiboot,
     this.libraryProblem,
   });
 
@@ -218,7 +218,7 @@ class DeviceReport {
       removable.hashCode ^
       blockedReason.hashCode ^
       warnings.hashCode ^
-      library_.hashCode ^
+      multiboot.hashCode ^
       libraryProblem.hashCode;
 
   @override
@@ -235,7 +235,7 @@ class DeviceReport {
           removable == other.removable &&
           blockedReason == other.blockedReason &&
           warnings == other.warnings &&
-          library_ == other.library_ &&
+          multiboot == other.multiboot &&
           libraryProblem == other.libraryProblem;
 }
 

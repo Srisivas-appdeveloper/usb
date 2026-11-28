@@ -6,6 +6,7 @@ import '../plan/plan_sentence.dart';
 import '../platform/platform_bridge.dart';
 import '../state/app_scope.dart';
 import '../state/device_controller.dart';
+import '../state/flash_controller.dart';
 import '../theme.dart';
 import '../widgets/notice.dart';
 import '../widgets/plan_sentence_view.dart';
@@ -34,7 +35,19 @@ class HomeScreen extends StatelessWidget {
             .where((device) => device.deviceId == devices.selectedId)
             .firstOrNull;
         final target = devices.writableDevice;
-        final ready = flash.image != null && target != null && !flash.starting;
+        final library = target == null ? null : report?.multiboot;
+        // A raw flash can be resumed; while one waits, the plan is to
+        // finish it, whatever mode was chosen before.
+        final mode = interrupted != null ? PlanMode.raw : flash.mode;
+        // Setting a drive up as a multiboot drive needs the Ventoy file.
+        final needsVentoy =
+            mode == PlanMode.multiboot && target != null && library == null;
+        final ready =
+            flash.image != null &&
+            target != null &&
+            !flash.starting &&
+            !devices.checking &&
+            (!needsVentoy || flash.ventoyArchive != null);
 
         // The remembered parts of an interrupted flash stand in, outlined,
         // until the user has chosen the image and drive again.
@@ -79,13 +92,19 @@ class HomeScreen extends StatelessWidget {
                     sentence: PlanSentence(
                       imageName: imageName,
                       driveName: driveName,
+                      mode: mode,
                       resuming: interrupted != null,
                     ),
                     imageState: imageState,
                     driveState: driveState,
                     onImageTap: () => showImageSheet(context),
                     onDriveTap: () => showDriveSheet(context),
+                    onModeTap: () => showModeSheet(context),
                   ),
+                  if (needsVentoy) ...[
+                    const SizedBox(height: 16),
+                    _VentoyNeeded(flash: flash),
+                  ],
                   if (interrupted != null) ...[
                     const SizedBox(height: 16),
                     Notice(
@@ -117,6 +136,14 @@ class HomeScreen extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (library != null) ...[
+                    const SizedBox(height: 24),
+                    _LibraryList(
+                      library: library,
+                      busy: devices.checking,
+                      onDelete: (name) => devices.deleteImage(target!, name),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -134,7 +161,12 @@ class HomeScreen extends StatelessWidget {
                     child: const Text('Discard this flash'),
                   ),
                 FilledButton.icon(
-                  onPressed: ready ? () => flash.start(target.deviceId) : null,
+                  onPressed: ready
+                      ? () => flash.start(
+                          target.deviceId,
+                          driveIsMultiboot: library != null,
+                        )
+                      : null,
                   icon: flash.starting
                       ? const SizedBox.square(
                           dimension: 18,
@@ -145,7 +177,13 @@ class HomeScreen extends StatelessWidget {
                               ? Icons.play_arrow
                               : Icons.arrow_forward,
                         ),
-                  label: Text(interrupted != null ? 'Resume' : 'Continue'),
+                  label: Text(
+                    interrupted != null
+                        ? 'Resume'
+                        : mode == PlanMode.multiboot && library != null
+                        ? 'Add to drive'
+                        : 'Continue',
+                  ),
                 ),
               ],
             ),
@@ -217,6 +255,17 @@ class HomeScreen extends StatelessWidget {
           icon: Icons.block,
           title: 'This drive cannot be used',
           body: report!.blockedReason!,
+        ),
+      ],
+      if (report?.libraryProblem != null) ...[
+        const SizedBox(height: 12),
+        Notice(
+          tone: NoticeTone.warning,
+          icon: Icons.warning_amber,
+          title: 'The images on this multiboot drive cannot be read',
+          body:
+              '${report!.libraryProblem!}. Setting the drive up again would '
+              'erase it.',
         ),
       ],
       if (report != null && report.blockedReason == null)
@@ -326,7 +375,12 @@ class _StickBody extends StatelessWidget {
           ),
         ),
         if (writable)
-          Text('Nothing is erased until you confirm.', style: muted),
+          Text(
+            report.multiboot == null
+                ? 'Nothing is erased until you confirm.'
+                : 'A multiboot drive. Adding an image erases nothing.',
+            style: muted,
+          ),
       ];
     }
 
@@ -340,6 +394,181 @@ class _StickBody extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: lines,
       ),
+    );
+  }
+}
+
+/// Shown when the plan is a multiboot drive and the chosen drive is not one
+/// yet: asks for the Ventoy release file the drive will be set up with.
+class _VentoyNeeded extends StatelessWidget {
+  const _VentoyNeeded({required this.flash});
+
+  final FlashController flash;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final release = flash.core.ventoyRelease();
+    final chosen = flash.ventoyArchive;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'This drive needs Ventoy ${release.version}',
+            style: theme.textTheme.titleSmall,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Download the file below from Ventoy\'s releases page on GitHub, '
+            'then choose it here. It is checked before it is used. Setting '
+            'the drive up erases it.',
+            style: theme.textTheme.bodyMedium,
+          ),
+          const SizedBox(height: 8),
+          Text(release.fileName, style: factStyle(context)),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: flash.pickVentoyArchive,
+            icon: Icon(chosen == null ? Icons.folder_open : Icons.check),
+            label: Text(
+              chosen == null
+                  ? 'Choose the Ventoy file'
+                  : 'Chosen: ${chosen.name}',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The images on a multiboot drive: how the space divides between them,
+/// then each one with a way to delete it.
+class _LibraryList extends StatelessWidget {
+  const _LibraryList({
+    required this.library,
+    required this.busy,
+    required this.onDelete,
+  });
+
+  final Library library;
+  final bool busy;
+  final void Function(String name) onDelete;
+
+  Future<void> _confirmDelete(BuildContext context, String name) async {
+    final delete = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete this image?'),
+        content: Text('$name will be removed from the drive.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (delete == true) onDelete(name);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final images = library.images;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          header: true,
+          child: Text('On this drive', style: theme.textTheme.titleLarge),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '${formatBytes(library.freeBytes)} free of '
+          '${formatBytes(library.totalBytes)}',
+          style: factStyle(context),
+        ),
+        const SizedBox(height: 12),
+        // The drive's space as one bar: a segment per image, the rest free.
+        ExcludeSemantics(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: SizedBox(
+              height: 12,
+              child: Row(
+                children: [
+                  for (final (index, image) in images.indexed)
+                    if (image.bytes > 0)
+                      Expanded(
+                        flex: image.bytes,
+                        child: Container(
+                          margin: const EdgeInsets.only(right: 2),
+                          color: index.isEven
+                              ? scheme.primary
+                              : scheme.onSurface,
+                        ),
+                      ),
+                  if (library.freeBytes > 0)
+                    Expanded(
+                      flex: library.freeBytes,
+                      child: Container(color: scheme.surfaceContainerHighest),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        if (images.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              'No images yet.',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        for (final image in images)
+          Row(
+            children: [
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(image.name, style: theme.textTheme.bodyLarge),
+                      Text(formatBytes(image.bytes), style: factStyle(context)),
+                    ],
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Delete ${image.name}',
+                onPressed: busy
+                    ? null
+                    : () => _confirmDelete(context, image.name),
+                icon: const Icon(Icons.delete_outline),
+              ),
+            ],
+          ),
+      ],
     );
   }
 }

@@ -1,11 +1,16 @@
-name: Virtual USB drive test
+name: Virtual USB drive tests
 
-# Flashes an image to a virtual USB pen drive from inside an Android virtual
-# machine, through the app's real UI, and checks the result twice: the
-# SHA-256 the app reports after its read-back, and the bytes that actually
-# landed in the drive's image file on the host.
+# Tests that need a virtual machine rather than a sparse file.
 #
-# The VM setup follows EtchDroid's end-to-end tests and uses their
+# * "Boot a Ventoy stick made on the desktop" builds a multiboot stick with
+#   the core's own code and the real Ventoy release, then checks it from
+#   the outside and boots it in a virtual PC, in BIOS and in UEFI mode.
+# * "Android VM" installs the app in an Android virtual machine with a
+#   virtual USB pen drive attached, drives the app's real UI, and then
+#   checks and boots the drive it produced. It runs once for a raw flash
+#   and once for a multiboot drive.
+#
+# The Android VM setup follows EtchDroid's end-to-end tests and uses their
 # qemu-kvm-action.
 
 # Runs as part of CI (see ci.yml) and can be started on its own by hand.
@@ -20,8 +25,47 @@ env:
   VM_DIR: ${{ github.workspace }}/.virtual-usb-vm
   # Size of the virtual pen drive: 512 MiB.
   VM_USB_BYTES: 536870912
+  # What the test image prints on the serial port when it boots.
+  BOOT_MARKER: BOOTPILOT_TEST_IMAGE_BOOTED
+  VENTOY_URL: https://github.com/ventoy/Ventoy/releases/download/v1.1.18/ventoy-1.1.18-linux.tar.gz
+  VENTOY_SHA256: d86ff9de63d94c8b8f1f6b14d23c55af4b88e8207bf2893890892a6a97b1ad54
 
 jobs:
+  ventoy-stick:
+    name: Boot a Ventoy stick made on the desktop
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install QEMU
+        uses: etchdroid/qemu-kvm-action/setup@v2
+      - name: Install firmware, exFAT and ISO tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ovmf socat exfatprogs \
+            grub-common grub-pc-bin grub-efi-amd64-bin xorriso mtools
+      - name: Download the pinned Ventoy release
+        run: |
+          curl -fL --retry 3 -o ventoy-1.1.18-linux.tar.gz "$VENTOY_URL"
+          echo "$VENTOY_SHA256  ventoy-1.1.18-linux.tar.gz" | sha256sum --check
+      - name: Build the test image
+        run: tools/virtual-usb/make-test-iso.sh bootpilot-test.iso 8 "$BOOT_MARKER"
+      - name: Make the stick with the core's own code
+        working-directory: core
+        run: |
+          cargo run --release --locked --example make_ventoy_stick -- \
+            ../stick.img 1024 ../ventoy-1.1.18-linux.tar.gz ../bootpilot-test.iso
+      - name: Check the stick and boot it
+        run: |
+          tools/virtual-usb/check-ventoy-stick.sh \
+            stick.img bootpilot-test.iso bootpilot-test.iso boot-outputs "$BOOT_MARKER"
+      - name: Upload boot logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: ventoy-stick-outputs
+          path: boot-outputs/
+
   build:
     name: Build the app for the VM (x86_64)
     runs-on: ubuntu-latest
@@ -53,10 +97,14 @@ jobs:
           name: app-x86_64
           path: app/build/app/outputs/flutter-apk/app-release.apk
 
-  flash:
-    name: Flash a virtual pen drive in an Android VM
+  android-vm:
+    name: Android VM (${{ matrix.mode }})
     runs-on: ubuntu-latest
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [raw, multiboot]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
@@ -66,10 +114,11 @@ jobs:
 
       - name: Install QEMU
         uses: etchdroid/qemu-kvm-action/setup@v2
-      - name: Install firmware and ISO tools
+      - name: Install firmware, exFAT and ISO tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ovmf grub-common grub-pc-bin xorriso mtools
+          sudo apt-get install -y ovmf socat exfatprogs \
+            grub-common grub-pc-bin grub-efi-amd64-bin xorriso mtools
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 
       - name: Cache the Android guest image
@@ -92,9 +141,15 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build the test image
-        run: tools/virtual-usb/make-test-iso.sh test.iso
+        run: tools/virtual-usb/make-test-iso.sh test.iso 96 "$BOOT_MARKER"
 
-      - name: Flash the image from the app
+      - name: Download the pinned Ventoy release
+        if: matrix.mode == 'multiboot'
+        run: |
+          curl -fL --retry 3 -o ventoy-1.1.18-linux.tar.gz "$VENTOY_URL"
+          echo "$VENTOY_SHA256  ventoy-1.1.18-linux.tar.gz" | sha256sum --check
+
+      - name: Run the app in the Android VM
         uses: etchdroid/qemu-kvm-action@v2
         with:
           video-record: true
@@ -110,11 +165,17 @@ jobs:
           run: |
             tools/virtual-usb/wait-for-guest.sh
             adb -s localhost:5556 install -r apk/app-release.apk
-            OUT_DIR=vm-outputs python3 tools/virtual-usb/flash_test.py test.iso
+            if [ "${{ matrix.mode }}" = multiboot ]; then
+              OUT_DIR=vm-outputs python3 tools/virtual-usb/flash_test.py test.iso \
+                --ventoy ventoy-1.1.18-linux.tar.gz
+            else
+              OUT_DIR=vm-outputs python3 tools/virtual-usb/flash_test.py test.iso
+            fi
 
-      # QEMU has stopped, so the drive's image file is final. This check
-      # does not go through the app at all.
-      - name: Compare the virtual drive with the image, byte for byte
+      # QEMU has stopped, so the drive's image file is final. Nothing from
+      # here on goes through the app.
+      - name: Compare the raw-flashed drive with the image, byte for byte
+        if: matrix.mode == 'raw'
         run: |
           size=$(stat -c %s test.iso)
           expected=$(sha256sum test.iso | cut -d' ' -f1)
@@ -123,9 +184,22 @@ jobs:
           echo "virtual drive: $actual (first $size bytes)"
           [ "$expected" = "$actual" ]
 
+      - name: Boot the raw-flashed drive
+        if: matrix.mode == 'raw'
+        run: |
+          for firmware in bios uefi; do
+            tools/virtual-usb/boot-stick.sh "$VM_USB_IMAGE" "$firmware" vm-outputs "$BOOT_MARKER"
+          done
+
+      - name: Check the multiboot drive and boot it
+        if: matrix.mode == 'multiboot'
+        run: |
+          tools/virtual-usb/check-ventoy-stick.sh \
+            "$VM_USB_IMAGE" test.iso bootpilot-test.iso vm-outputs "$BOOT_MARKER"
+
       - name: Upload screenshots, logs and the recording
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: virtual-usb-outputs
+          name: android-vm-${{ matrix.mode }}-outputs
           path: vm-outputs/

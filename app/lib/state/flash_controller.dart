@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../core/core_api.dart';
+import '../plan/plan_sentence.dart';
 import '../platform/platform_bridge.dart';
 import 'failure.dart';
 
@@ -16,6 +17,13 @@ class FlashController extends ChangeNotifier {
   StreamSubscription<JobEvent>? _events;
 
   PickedImage? image;
+
+  /// How the image is to end up on the drive.
+  PlanMode mode = PlanMode.raw;
+
+  /// The Ventoy release archive the user picked, needed to set a drive up
+  /// as a multiboot drive.
+  PickedImage? ventoyArchive;
   bool starting = false;
 
   /// Why the last attempt to pick an image or start a job failed.
@@ -61,9 +69,27 @@ class FlashController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Starts flashing the picked image to [deviceId], or resumes the
-  /// interrupted job on it. The job then waits for the wipe confirmation.
-  Future<void> start(int deviceId) async {
+  void setMode(PlanMode value) {
+    mode = value;
+    notifyListeners();
+  }
+
+  Future<void> pickVentoyArchive() async {
+    failure = null;
+    try {
+      ventoyArchive = await platform.pickImage() ?? ventoyArchive;
+    } catch (error) {
+      failure = AppFailure.from(error);
+    }
+    notifyListeners();
+  }
+
+  /// Starts the job the plan describes on [deviceId].
+  ///
+  /// A raw flash, or the resuming of one, waits for the wipe confirmation.
+  /// So does setting a drive up as a multiboot drive. Adding an image to a
+  /// drive that [driveIsMultiboot] erases nothing and starts copying.
+  Future<void> start(int deviceId, {required bool driveIsMultiboot}) async {
     final picked = image;
     if (picked == null || starting) return;
     starting = true;
@@ -76,13 +102,25 @@ class FlashController extends ChangeNotifier {
       final String id;
       try {
         final imageFd = await platform.openImage(picked.uri);
-        id = interrupted == null
-            ? await core.startRawFlash(
-                usbFd: usbFd,
-                imageFd: imageFd,
-                imageName: picked.name,
-              )
-            : await core.resumeFlash(usbFd: usbFd, imageFd: imageFd);
+        if (interrupted != null) {
+          id = await core.resumeFlash(usbFd: usbFd, imageFd: imageFd);
+        } else if (mode == PlanMode.raw) {
+          id = await core.startRawFlash(
+            usbFd: usbFd,
+            imageFd: imageFd,
+            imageName: picked.name,
+          );
+        } else {
+          final archive = driveIsMultiboot ? null : ventoyArchive;
+          id = await core.startMultiboot(
+            usbFd: usbFd,
+            imageFd: imageFd,
+            imageName: picked.name,
+            ventoyArchiveFd: archive == null
+                ? null
+                : await platform.openImage(archive.uri),
+          );
+        }
       } catch (_) {
         await platform.closeUsb(deviceId);
         rethrow;

@@ -573,7 +573,7 @@ impl SseDecode for crate::api::DeviceReport {
         let mut var_removable = <bool>::sse_decode(deserializer);
         let mut var_blockedReason = <Option<String>>::sse_decode(deserializer);
         let mut var_warnings = <Vec<String>>::sse_decode(deserializer);
-        let mut var_library_ = <Option<crate::api::Library>>::sse_decode(deserializer);
+        let mut var_multiboot = <Option<crate::api::Library>>::sse_decode(deserializer);
         let mut var_libraryProblem = <Option<String>>::sse_decode(deserializer);
         return crate::api::DeviceReport {
             vendor: var_vendor,
@@ -585,7 +585,7 @@ impl SseDecode for crate::api::DeviceReport {
             removable: var_removable,
             blocked_reason: var_blockedReason,
             warnings: var_warnings,
-            library: var_library_,
+            multiboot: var_multiboot,
             library_problem: var_libraryProblem,
         };
     }
@@ -960,7 +960,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::DeviceReport {
             self.removable.into_into_dart().into_dart(),
             self.blocked_reason.into_into_dart().into_dart(),
             self.warnings.into_into_dart().into_dart(),
-            self.library.into_into_dart().into_dart(),
+            self.multiboot.into_into_dart().into_dart(),
             self.library_problem.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -1157,7 +1157,7 @@ impl SseEncode for crate::api::DeviceReport {
         <bool>::sse_encode(self.removable, serializer);
         <Option<String>>::sse_encode(self.blocked_reason, serializer);
         <Vec<String>>::sse_encode(self.warnings, serializer);
-        <Option<crate::api::Library>>::sse_encode(self.library, serializer);
+        <Option<crate::api::Library>>::sse_encode(self.multiboot, serializer);
         <Option<String>>::sse_encode(self.library_problem, serializer);
     }
 }

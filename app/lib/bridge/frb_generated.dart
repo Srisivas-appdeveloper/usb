@@ -639,7 +639,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       removable: dco_decode_bool(arr[6]),
       blockedReason: dco_decode_opt_String(arr[7]),
       warnings: dco_decode_list_String(arr[8]),
-      library_: dco_decode_opt_box_autoadd_library(arr[9]),
+      multiboot: dco_decode_opt_box_autoadd_library(arr[9]),
       libraryProblem: dco_decode_opt_String(arr[10]),
     );
   }
@@ -952,7 +952,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_removable = sse_decode_bool(deserializer);
     var var_blockedReason = sse_decode_opt_String(deserializer);
     var var_warnings = sse_decode_list_String(deserializer);
-    var var_library_ = sse_decode_opt_box_autoadd_library(deserializer);
+    var var_multiboot = sse_decode_opt_box_autoadd_library(deserializer);
     var var_libraryProblem = sse_decode_opt_String(deserializer);
     return DeviceReport(
       vendor: var_vendor,
@@ -964,7 +964,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       removable: var_removable,
       blockedReason: var_blockedReason,
       warnings: var_warnings,
-      library_: var_library_,
+      multiboot: var_multiboot,
       libraryProblem: var_libraryProblem,
     );
   }
@@ -1347,7 +1347,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.removable, serializer);
     sse_encode_opt_String(self.blockedReason, serializer);
     sse_encode_list_String(self.warnings, serializer);
-    sse_encode_opt_box_autoadd_library(self.library_, serializer);
+    sse_encode_opt_box_autoadd_library(self.multiboot, serializer);
     sse_encode_opt_String(self.libraryProblem, serializer);
   }
 
