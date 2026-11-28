@@ -1,0 +1,345 @@
+import 'package:flutter/material.dart';
+
+import '../core/core_api.dart';
+import '../format.dart';
+import '../plan/plan_sentence.dart';
+import '../platform/platform_bridge.dart';
+import '../state/app_scope.dart';
+import '../state/device_controller.dart';
+import '../theme.dart';
+import '../widgets/notice.dart';
+import '../widgets/plan_sentence_view.dart';
+import '../widgets/screen_label.dart';
+import '../widgets/sentence_token.dart';
+import '../widgets/usb_stick.dart';
+import 'plan_sheets.dart';
+
+/// The start screen: the plan as a sentence, the drive as an object, and
+/// one action to go on.
+class HomeScreen extends StatelessWidget {
+  const HomeScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = AppScope.of(context);
+    final devices = scope.devices;
+    final flash = scope.flash;
+
+    return ListenableBuilder(
+      listenable: Listenable.merge([devices, flash]),
+      builder: (context, _) {
+        final interrupted = flash.interrupted;
+        final report = devices.report;
+        final selected = devices.devices
+            .where((device) => device.deviceId == devices.selectedId)
+            .firstOrNull;
+        final target = devices.writableDevice;
+        final ready = flash.image != null && target != null && !flash.starting;
+
+        // The remembered parts of an interrupted flash stand in, outlined,
+        // until the user has chosen the image and drive again.
+        final (imageName, imageState) = switch ((flash.image, interrupted)) {
+          (final image?, _) => (image.name, TokenState.accepted),
+          (null, final job?) => (job.imageName, TokenState.tentative),
+          (null, null) => (null, TokenState.empty),
+        };
+        final (driveName, driveState) = switch ((
+          selected,
+          report,
+          interrupted,
+        )) {
+          (final device?, final report?, _) => (
+            '${_driveName(device, report)} ${report.capacityRounded}',
+            report.blockedReason == null
+                ? TokenState.accepted
+                : TokenState.refused,
+          ),
+          (final device?, null, _) => (device.label, TokenState.empty),
+          (null, _, final job?) => (
+            '${[job.vendor, job.product].where((part) => part.isNotEmpty).join(' ')} '
+                '${job.capacityRounded}',
+            TokenState.tentative,
+          ),
+          (null, _, null) => (null, TokenState.empty),
+        };
+
+        return Scaffold(
+          body: SafeArea(
+            bottom: false,
+            // Not a lazy list: everything is laid out, so messages about the
+            // drive exist for screen readers even when scrolled out of view.
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const ScreenLabel('BootPilot'),
+                  const SizedBox(height: 20),
+                  PlanSentenceView(
+                    sentence: PlanSentence(
+                      imageName: imageName,
+                      driveName: driveName,
+                      resuming: interrupted != null,
+                    ),
+                    imageState: imageState,
+                    driveState: driveState,
+                    onImageTap: () => showImageSheet(context),
+                    onDriveTap: () => showDriveSheet(context),
+                  ),
+                  if (interrupted != null) ...[
+                    const SizedBox(height: 16),
+                    Notice(
+                      tone: NoticeTone.neutral,
+                      icon: Icons.restore,
+                      title:
+                          '${formatBytes(interrupted.writtenBytes)} of '
+                          '${formatBytes(interrupted.imageBytes)} is safely on the drive',
+                      body:
+                          '${interrupted.error?.hint ?? 'Reconnect the drive to continue.'} '
+                          'Choose the same image and the same drive to resume.',
+                    ),
+                  ],
+                  ..._driveNotices(devices),
+                  if (flash.failure != null) ...[
+                    const SizedBox(height: 12),
+                    Notice.failure(flash.failure!),
+                  ],
+                  const SizedBox(height: 32),
+                  Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 300),
+                      child: UsbStick(
+                        plugged: devices.devices.isNotEmpty,
+                        refused: report?.blockedReason != null,
+                        semanticLabel: _stickSemantics(devices, selected),
+                        onTap: () => showDriveSheet(context),
+                        child: _StickBody(devices: devices, selected: selected),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          bottomNavigationBar: SafeArea(
+            key: const ValueKey('primary-action'),
+            minimum: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (interrupted != null)
+                  TextButton(
+                    onPressed: flash.discardInterrupted,
+                    child: const Text('Discard this flash'),
+                  ),
+                FilledButton.icon(
+                  onPressed: ready ? () => flash.start(target.deviceId) : null,
+                  icon: flash.starting
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Icon(
+                          interrupted != null
+                              ? Icons.play_arrow
+                              : Icons.arrow_forward,
+                        ),
+                  label: Text(interrupted != null ? 'Resume' : 'Continue'),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// The drive's name as it reports it, falling back to what Android knows.
+  static String _driveName(UsbDeviceInfo device, DeviceReport report) {
+    final own = [
+      report.vendor,
+      report.product,
+    ].where((part) => part.trim().isNotEmpty).join(' ');
+    return own.isEmpty ? device.label : own;
+  }
+
+  static String _stickSemantics(
+    DeviceController devices,
+    UsbDeviceInfo? selected,
+  ) {
+    final report = devices.report;
+    if (devices.hostSupported == false) {
+      return 'USB drive: this phone cannot write USB drives';
+    }
+    if (devices.devices.isEmpty) return 'USB drive: none connected';
+    if (selected == null) {
+      final count = devices.devices.length;
+      return count == 1
+          ? 'USB drive: ${devices.devices.single.label}, connected, not checked yet'
+          : 'USB drives: $count connected, none chosen';
+    }
+    if (devices.checking) {
+      return 'USB drive: ${selected.label}, reading the drive';
+    }
+    if (report == null) {
+      return 'USB drive: ${selected.label}, could not be read';
+    }
+    final verdict = report.blockedReason == null
+        ? 'can be written'
+        : 'cannot be used';
+    return 'USB drive: ${_driveName(selected, report)}, ${report.capacityRounded}, $verdict';
+  }
+
+  /// What is said below the stick about the chosen drive.
+  static List<Widget> _driveNotices(DeviceController devices) {
+    final report = devices.report;
+    return [
+      if (devices.hostSupported == false) ...[
+        const SizedBox(height: 12),
+        const Notice(
+          tone: NoticeTone.error,
+          icon: Icons.usb_off,
+          title: 'This phone cannot write USB drives',
+          body:
+              'It does not support USB host mode (OTG), which is needed to '
+              'talk to a drive. Nothing can be flashed from this phone.',
+        ),
+      ],
+      if (devices.failure != null) ...[
+        const SizedBox(height: 12),
+        Notice.failure(devices.failure!),
+      ],
+      if (report?.blockedReason != null) ...[
+        const SizedBox(height: 12),
+        Notice(
+          tone: NoticeTone.error,
+          icon: Icons.block,
+          title: 'This drive cannot be used',
+          body: report!.blockedReason!,
+        ),
+      ],
+      if (report != null && report.blockedReason == null)
+        for (final warning in report.warnings) ...[
+          const SizedBox(height: 12),
+          Notice(
+            tone: NoticeTone.warning,
+            icon: Icons.warning_amber,
+            body: warning,
+          ),
+        ],
+    ];
+  }
+}
+
+/// What is written on the stick's body.
+class _StickBody extends StatelessWidget {
+  const _StickBody({required this.devices, required this.selected});
+
+  final DeviceController devices;
+  final UsbDeviceInfo? selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final muted = theme.textTheme.bodyMedium?.copyWith(
+      color: scheme.onSurfaceVariant,
+    );
+    final name = theme.textTheme.titleLarge;
+    final report = devices.report;
+    final selected = this.selected;
+
+    final List<Widget> lines;
+    if (devices.devices.isEmpty) {
+      lines = [
+        Text(
+          devices.hostSupported == null
+              ? 'Looking for drives'
+              : 'No drive connected',
+          style: name?.copyWith(color: scheme.onSurfaceVariant),
+        ),
+        const SizedBox(height: 8),
+        if (devices.hostSupported == true)
+          Text(
+            'Plug in a flash drive with an OTG adapter, or a USB-C drive.',
+            style: muted,
+          ),
+      ];
+    } else if (selected == null) {
+      final count = devices.devices.length;
+      lines = [
+        Text(
+          count == 1 ? devices.devices.single.label : '$count drives connected',
+          style: name,
+        ),
+        const SizedBox(height: 8),
+        if (count == 1)
+          Text(
+            'USB ID ${devices.devices.single.usbId}',
+            style: factStyle(context),
+          ),
+        const SizedBox(height: 16),
+        Text(
+          count == 1 ? 'Tap to check this drive' : 'Tap to choose one',
+          style: theme.textTheme.labelLarge?.copyWith(color: scheme.primary),
+        ),
+      ];
+    } else if (report == null) {
+      lines = [
+        Text(selected.label, style: name),
+        const SizedBox(height: 8),
+        Text('USB ID ${selected.usbId}', style: factStyle(context)),
+        const SizedBox(height: 16),
+        if (devices.checking) ...[
+          const SizedBox.square(
+            dimension: 24,
+            child: CircularProgressIndicator(strokeWidth: 3),
+          ),
+          const SizedBox(height: 12),
+          Text('Reading the drive', style: muted),
+        ] else
+          Text(
+            'Tap to try again',
+            style: theme.textTheme.labelLarge?.copyWith(color: scheme.primary),
+          ),
+      ];
+    } else {
+      final writable = report.blockedReason == null;
+      lines = [
+        Text(reported(report.vendor), style: muted),
+        Text(reported(report.product), style: name),
+        const SizedBox(height: 12),
+        Text(report.capacityRounded, style: theme.textTheme.headlineMedium),
+        const SizedBox(height: 4),
+        Text('${report.capacityExact} bytes', style: factStyle(context)),
+        Text('${report.blockSize}-byte sectors', style: factStyle(context)),
+        Text(
+          report.removable ? 'removable' : 'not removable',
+          style: factStyle(context),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          writable ? 'Can be written' : 'Refused',
+          style: theme.textTheme.labelLarge?.copyWith(
+            color: writable ? scheme.primary : scheme.error,
+          ),
+        ),
+        if (writable)
+          Text('Nothing is erased until you confirm.', style: muted),
+      ];
+    }
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(
+        minHeight: 200,
+        minWidth: double.infinity,
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: lines,
+      ),
+    );
+  }
+}

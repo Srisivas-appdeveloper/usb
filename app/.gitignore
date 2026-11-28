@@ -43,3 +43,6 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Rendered by test/screenshots_test.dart for review.
+/test/screenshots/

@@ -25,6 +25,13 @@ class FlashController extends ChangeNotifier {
   String? jobId;
   JobEvent? event;
 
+  /// What the job said it would write and where, kept for the screens that
+  /// follow the confirmation.
+  ConfirmPrompt? prompt;
+
+  /// The job's last event before it ended, which says how far it got.
+  JobEvent? lastRunning;
+
   /// A flash that stopped part-way and can be resumed.
   InterruptedJob? interrupted;
 
@@ -128,6 +135,8 @@ class FlashController extends ChangeNotifier {
     _events = null;
     jobId = null;
     event = null;
+    prompt = null;
+    lastRunning = null;
     notifyListeners();
   }
 
@@ -145,9 +154,13 @@ class FlashController extends ChangeNotifier {
     _events?.cancel();
     jobId = id;
     event = null;
+    prompt = null;
+    lastRunning = null;
     interrupted = null;
     _events = core.jobEvents(id).listen((next) async {
       event = next;
+      prompt = next.confirm ?? prompt;
+      if (!next.state.isTerminal) lastRunning = next;
       notifyListeners();
       if (next.state.isTerminal) {
         try {

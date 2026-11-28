@@ -18,3 +18,10 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    # Bricolage Grotesque Bold, a static Latin subset (see
+    # assets/fonts/BricolageGrotesque-OFL.txt). Used for the plan sentence.
+    - family: Bricolage
+      fonts:
+        - asset: assets/fonts/BricolageGrotesque-Bold.ttf
+          weight: 700
