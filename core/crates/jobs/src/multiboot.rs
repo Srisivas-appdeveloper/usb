@@ -38,6 +38,14 @@ const SETUP_RESTART_HINT: &str =
 const ADD_RESTART_HINT: &str =
     "Reconnect the drive and start again. The images already on the drive are untouched.";
 
+/// What the user is told about a Ventoy drive with a GUID partition table.
+const GPT_UNSUPPORTED: &str = "This drive was set up by Ventoy elsewhere in GPT style. That is \
+     not supported yet: its images cannot be listed, added to or deleted here.";
+const ERASES_VENTOY_GPT: &str = "This is a Ventoy drive made elsewhere in GPT style. Setting it \
+     up again erases every image on it.";
+const ERASES_VENTOY: &str =
+    "This is already a multiboot drive. Setting it up again erases every image on it.";
+
 /// What a setup job installs: a Ventoy release archive and how to check it.
 pub struct VentoySource {
     pub archive: Box<dyn ImageSource>,
@@ -213,6 +221,16 @@ fn execute(
         ));
     }
 
+    // A drive that already is a Ventoy drive holds images, in whatever
+    // style it was made: the confirm screen says they will be lost.
+    let mut warnings: Vec<String> = warnings.iter().map(|warning| warning.message()).collect();
+    match library::find_data_partition(device.as_mut()) {
+        Ok(_) => warnings.insert(0, ERASES_VENTOY.to_string()),
+        Err(LibraryError::GptVentoy) => warnings.insert(0, ERASES_VENTOY_GPT.to_string()),
+        Err(LibraryError::NotVentoy(_)) => {}
+        Err(other) => return Err(library_error(other)),
+    }
+
     let capacity = facts.capacity_bytes();
     job.control.open_gate(confirmation_code(capacity));
     let mut event = new_event(&job.job_id, JobState::AwaitingConfirm, 0, image_len);
@@ -224,7 +242,7 @@ fn execute(
         capacity_rounded: guard::format_capacity(capacity),
         image_name: format!("Ventoy {} and {}", source.release.version, job.image_name),
         image_bytes: image_len,
-        warnings: warnings.iter().map(|warning| warning.message()).collect(),
+        warnings,
         resume_from_bytes: 0,
     });
     (job.emit)(event);
@@ -466,6 +484,9 @@ impl<'a> Copy<'a> {
 pub enum LibraryState {
     /// The drive is not a Ventoy drive.
     NotVentoy,
+    /// A Ventoy drive made elsewhere in GPT style. Its images cannot be
+    /// listed, added to or deleted; the text says so.
+    Unsupported(String),
     /// A Ventoy drive whose images could be listed.
     Ready(library::Library),
     /// A Ventoy drive whose data partition cannot be read; the text says
@@ -478,6 +499,7 @@ pub fn read_library(device: &mut dyn BlockDevice) -> Result<LibraryState, JobErr
     match library::list(device) {
         Ok(found) => Ok(LibraryState::Ready(found)),
         Err(LibraryError::NotVentoy(_)) => Ok(LibraryState::NotVentoy),
+        Err(LibraryError::GptVentoy) => Ok(LibraryState::Unsupported(GPT_UNSUPPORTED.to_string())),
         Err(LibraryError::Filesystem(ExfatError::Device(error)))
         | Err(LibraryError::Device(error)) => Err(device_error(&error)),
         Err(LibraryError::Filesystem(error)) => Ok(LibraryState::Unreadable(error.to_string())),
@@ -550,6 +572,7 @@ fn library_error(error: LibraryError) -> JobError {
     match error {
         LibraryError::Device(device) => device_error(&device),
         LibraryError::NotVentoy(_) => JobError::new(ErrorCode::NotVentoy, error.to_string()),
+        LibraryError::GptVentoy => JobError::new(ErrorCode::VentoyGptUnsupported, GPT_UNSUPPORTED),
         LibraryError::Filesystem(filesystem) => filesystem_error(filesystem),
     }
 }
@@ -562,6 +585,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Mutex;
 
+    use bootpilot_disk::gpt::{self, GptPartition};
     use bootpilot_disk::testing::system_fsck;
     use bootpilot_disk::{mbr, EmulatedBlockDevice};
     use bootpilot_usbio::DeviceFacts;
@@ -1026,6 +1050,107 @@ mod tests {
             read_library(device.as_mut()).unwrap(),
             LibraryState::Unreadable(_)
         ));
+    }
+
+    /// Lays the drive out the way Ventoy does in GPT style: the same two
+    /// partitions, recorded in a GUID partition table.
+    fn make_gpt_ventoy(bench: &Bench) {
+        let plan = Plan::new(bench.facts.block_count, IDENTITY).unwrap();
+        let mut device = bench.device(Faults::default());
+        gpt::write_for_tests(
+            device.as_mut(),
+            &[
+                GptPartition {
+                    first_lba: plan.data.start_lba,
+                    last_lba: plan.efi_start - 1,
+                },
+                GptPartition {
+                    first_lba: plan.efi_start,
+                    last_lba: plan.efi_start + 65_535,
+                },
+            ],
+        )
+        .unwrap();
+        let mut efi = [0u8; SECTOR];
+        efi[43..50].copy_from_slice(b"VTOYEFI");
+        device.write_blocks(plan.efi_start, &efi).unwrap();
+    }
+
+    #[test]
+    fn a_ventoy_drive_in_gpt_style_is_named_as_unsupported_and_left_alone() {
+        let bench = Bench::new(300);
+        make_gpt_ventoy(&bench);
+        let before = bench.stick();
+
+        let mut device = bench.device(Faults::default());
+        assert_eq!(
+            read_library(device.as_mut()).unwrap(),
+            LibraryState::Unsupported(GPT_UNSUPPORTED.to_string())
+        );
+        assert_eq!(
+            delete_image(device.as_mut(), "one.iso").unwrap_err().code,
+            ErrorCode::VentoyGptUnsupported
+        );
+
+        // Adding has no wipe confirmation, so it must not touch the drive.
+        let state = bench.add("one.iso", &image(MIB), Faults::default(), Answer::Correct);
+        assert_eq!(state, JobState::Failed);
+        let error = bench.last_event().error.unwrap();
+        assert_eq!(error.code, ErrorCode::VentoyGptUnsupported);
+        assert!(error.detail.contains("not supported yet"));
+        assert!(error.hint.contains("erases every image"));
+        assert!(!bench.states().contains(&JobState::AwaitingConfirm));
+        assert_eq!(bench.stick(), before);
+    }
+
+    #[test]
+    fn setting_up_over_a_ventoy_drive_warns_that_its_images_are_lost() {
+        // GPT style: the warning is on the confirm screen, and declining
+        // leaves the drive exactly as it was.
+        let bench = Bench::new(300);
+        make_gpt_ventoy(&bench);
+        let before = bench.stick();
+        let state = bench.run(
+            bench.device(Faults::default()),
+            "ubuntu.iso",
+            &image(MIB),
+            bench.setup_source(),
+            Answer::Cancel,
+        );
+        assert_eq!(state, JobState::Cancelled);
+        let prompt = |bench: &Bench| {
+            let events = bench.events.lock().unwrap();
+            events.iter().find_map(|e| e.confirm.clone()).unwrap()
+        };
+        assert_eq!(prompt(&bench).warnings, [ERASES_VENTOY_GPT]);
+        assert_eq!(bench.stick(), before);
+
+        // Confirmed, it becomes a drive this code manages.
+        bench.set_up_with("ubuntu.iso", &image(MIB));
+        assert_eq!(bench.library(), [("ubuntu.iso".to_string(), MIB as u64)]);
+
+        // MBR style, as made here: the same warning in its own words.
+        bench.set_up_with("fedora.iso", &image(MIB));
+        assert_eq!(prompt(&bench).warnings, [ERASES_VENTOY]);
+        assert_eq!(bench.library(), [("fedora.iso".to_string(), MIB as u64)]);
+    }
+
+    #[test]
+    fn a_gpt_drive_that_is_not_ventoy_is_an_ordinary_drive() {
+        let bench = Bench::new(300);
+        let mut device = bench.device(Faults::default());
+        gpt::write_for_tests(
+            device.as_mut(),
+            &[GptPartition {
+                first_lba: 2048,
+                last_lba: 600_000,
+            }],
+        )
+        .unwrap();
+        assert_eq!(
+            read_library(device.as_mut()).unwrap(),
+            LibraryState::NotVentoy
+        );
     }
 
     #[test]

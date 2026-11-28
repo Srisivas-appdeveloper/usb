@@ -22,6 +22,7 @@ DeviceReport report({
   List<String> warnings = const [],
   Library? multiboot,
   String? libraryProblem,
+  String? multibootUnsupported,
 }) => DeviceReport(
   vendor: 'SanDisk',
   product: 'Ultra',
@@ -34,6 +35,7 @@ DeviceReport report({
   warnings: warnings,
   multiboot: multiboot,
   libraryProblem: libraryProblem,
+  multibootUnsupported: multibootUnsupported,
 );
 
 /// A multiboot drive holding two images.

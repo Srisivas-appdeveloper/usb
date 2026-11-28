@@ -103,7 +103,12 @@ class HomeScreen extends StatelessWidget {
                   ),
                   if (needsVentoy) ...[
                     const SizedBox(height: 16),
-                    _VentoyNeeded(flash: flash),
+                    _VentoyNeeded(
+                      flash: flash,
+                      holdsImages:
+                          report?.multibootUnsupported != null ||
+                          report?.libraryProblem != null,
+                    ),
                   ],
                   if (interrupted != null) ...[
                     const SizedBox(height: 16),
@@ -257,6 +262,17 @@ class HomeScreen extends StatelessWidget {
           body: report!.blockedReason!,
         ),
       ],
+      if (report?.multibootUnsupported != null) ...[
+        const SizedBox(height: 12),
+        Notice(
+          tone: NoticeTone.warning,
+          icon: Icons.warning_amber,
+          title: 'Not supported yet',
+          body:
+              '${report!.multibootUnsupported!} Flashing it or setting it '
+              'up again would erase every image on it.',
+        ),
+      ],
       if (report?.libraryProblem != null) ...[
         const SizedBox(height: 12),
         Notice(
@@ -399,11 +415,16 @@ class _StickBody extends StatelessWidget {
 }
 
 /// Shown when the plan is a multiboot drive and the chosen drive is not one
-/// yet: asks for the Ventoy release file the drive will be set up with.
+/// that images can be added to: asks for the Ventoy release file the drive
+/// will be set up with.
 class _VentoyNeeded extends StatelessWidget {
-  const _VentoyNeeded({required this.flash});
+  const _VentoyNeeded({required this.flash, required this.holdsImages});
 
   final FlashController flash;
+
+  /// Whether the drive already is a multiboot drive, of a kind whose images
+  /// cannot be managed here. Setting it up would lose them.
+  final bool holdsImages;
 
   @override
   Widget build(BuildContext context) {
@@ -422,14 +443,22 @@ class _VentoyNeeded extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'This drive needs Ventoy ${release.version}',
+            holdsImages
+                ? 'Starting this drive over needs Ventoy ${release.version}'
+                : 'This drive needs Ventoy ${release.version}',
             style: theme.textTheme.titleSmall,
           ),
           const SizedBox(height: 4),
           Text(
-            'Download the file below from Ventoy\'s releases page on GitHub, '
-            'then choose it here. It is checked before it is used. Setting '
-            'the drive up erases it.',
+            holdsImages
+                ? 'Images cannot be added to this drive as it is. Setting it '
+                      'up again erases every image on it. To do that, '
+                      'download the file below from Ventoy\'s releases page '
+                      'on GitHub and choose it here. It is checked before it '
+                      'is used.'
+                : 'Download the file below from Ventoy\'s releases page on '
+                      'GitHub, then choose it here. It is checked before it '
+                      'is used. Setting the drive up erases it.',
             style: theme.textTheme.bodyMedium,
           ),
           const SizedBox(height: 8),

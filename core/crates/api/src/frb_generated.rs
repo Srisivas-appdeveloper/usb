@@ -575,6 +575,7 @@ impl SseDecode for crate::api::DeviceReport {
         let mut var_warnings = <Vec<String>>::sse_decode(deserializer);
         let mut var_multiboot = <Option<crate::api::Library>>::sse_decode(deserializer);
         let mut var_libraryProblem = <Option<String>>::sse_decode(deserializer);
+        let mut var_multibootUnsupported = <Option<String>>::sse_decode(deserializer);
         return crate::api::DeviceReport {
             vendor: var_vendor,
             product: var_product,
@@ -587,6 +588,7 @@ impl SseDecode for crate::api::DeviceReport {
             warnings: var_warnings,
             multiboot: var_multiboot,
             library_problem: var_libraryProblem,
+            multiboot_unsupported: var_multibootUnsupported,
         };
     }
 }
@@ -962,6 +964,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::DeviceReport {
             self.warnings.into_into_dart().into_dart(),
             self.multiboot.into_into_dart().into_dart(),
             self.library_problem.into_into_dart().into_dart(),
+            self.multiboot_unsupported.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1159,6 +1162,7 @@ impl SseEncode for crate::api::DeviceReport {
         <Vec<String>>::sse_encode(self.warnings, serializer);
         <Option<crate::api::Library>>::sse_encode(self.multiboot, serializer);
         <Option<String>>::sse_encode(self.library_problem, serializer);
+        <Option<String>>::sse_encode(self.multiboot_unsupported, serializer);
     }
 }
 

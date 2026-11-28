@@ -627,8 +627,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   DeviceReport dco_decode_device_report(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 11)
-      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
     return DeviceReport(
       vendor: dco_decode_String(arr[0]),
       product: dco_decode_String(arr[1]),
@@ -641,6 +641,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       warnings: dco_decode_list_String(arr[8]),
       multiboot: dco_decode_opt_box_autoadd_library(arr[9]),
       libraryProblem: dco_decode_opt_String(arr[10]),
+      multibootUnsupported: dco_decode_opt_String(arr[11]),
     );
   }
 
@@ -954,6 +955,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_warnings = sse_decode_list_String(deserializer);
     var var_multiboot = sse_decode_opt_box_autoadd_library(deserializer);
     var var_libraryProblem = sse_decode_opt_String(deserializer);
+    var var_multibootUnsupported = sse_decode_opt_String(deserializer);
     return DeviceReport(
       vendor: var_vendor,
       product: var_product,
@@ -966,6 +968,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       warnings: var_warnings,
       multiboot: var_multiboot,
       libraryProblem: var_libraryProblem,
+      multibootUnsupported: var_multibootUnsupported,
     );
   }
 
@@ -1349,6 +1352,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_String(self.warnings, serializer);
     sse_encode_opt_box_autoadd_library(self.multiboot, serializer);
     sse_encode_opt_String(self.libraryProblem, serializer);
+    sse_encode_opt_String(self.multibootUnsupported, serializer);
   }
 
   @protected

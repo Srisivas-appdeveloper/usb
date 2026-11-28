@@ -91,6 +91,9 @@ pub struct DeviceReport {
     /// Set when the drive is laid out as a multiboot drive but its images
     /// cannot be read; says why.
     pub library_problem: Option<String>,
+    /// Set when the drive is a multiboot drive of a kind that is not
+    /// supported yet (made by Ventoy elsewhere in GPT style); says so.
+    pub multiboot_unsupported: Option<String>,
 }
 
 /// One image file on a multiboot drive.
@@ -316,14 +319,15 @@ pub fn probe_usb(usb_fd: i32) -> Result<DeviceReport, ApiError> {
         Eligibility::Blocked(reason) => (Some(reason.message()), Vec::new()),
     };
     // Only a drive that may be used at all is looked into further.
-    let (library, library_problem) = if blocked_reason.is_none() {
+    let (library, library_problem, multiboot_unsupported) = if blocked_reason.is_none() {
         match multiboot::read_library(device.as_mut())? {
-            LibraryState::NotVentoy => (None, None),
-            LibraryState::Ready(library) => (Some(library.into()), None),
-            LibraryState::Unreadable(problem) => (None, Some(problem)),
+            LibraryState::NotVentoy => (None, None, None),
+            LibraryState::Ready(library) => (Some(library.into()), None, None),
+            LibraryState::Unreadable(problem) => (None, Some(problem), None),
+            LibraryState::Unsupported(why) => (None, None, Some(why)),
         }
     } else {
-        (None, None)
+        (None, None, None)
     };
     Ok(DeviceReport {
         vendor: facts.vendor,
@@ -337,6 +341,7 @@ pub fn probe_usb(usb_fd: i32) -> Result<DeviceReport, ApiError> {
         warnings,
         multiboot: library,
         library_problem,
+        multiboot_unsupported,
     })
 }
 

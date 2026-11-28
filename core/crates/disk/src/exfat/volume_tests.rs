@@ -104,13 +104,21 @@ impl Stick {
             .unwrap();
         let mut target = File::create(&path).unwrap();
         let mut buffer = vec![0u8; MIB as usize];
-        let mut remaining = self.region.sectors * SECTOR as u64;
+        let total = self.region.sectors * SECTOR as u64;
+        let mut remaining = total;
         while remaining > 0 {
             let len = remaining.min(MIB) as usize;
             source.read_exact(&mut buffer[..len]).unwrap();
-            target.write_all(&buffer[..len]).unwrap();
+            // Empty stretches are skipped, so the copy of a large, mostly
+            // empty volume stays a sparse file.
+            if crate::emulated::is_zero(&buffer[..len]) {
+                target.seek(SeekFrom::Current(len as i64)).unwrap();
+            } else {
+                target.write_all(&buffer[..len]).unwrap();
+            }
             remaining -= len as u64;
         }
+        target.set_len(total).unwrap();
         path
     }
 
@@ -349,6 +357,136 @@ fn unusable_requests_are_refused_with_the_reason() {
     volume
         .allocate(&mut stick.device, "exact.iso", free)
         .unwrap();
+}
+
+#[test]
+fn a_file_larger_than_four_gibibytes_keeps_its_size_and_contents() {
+    // The size of a Windows 11 image, which does not fit in 32 bits. Only
+    // three stretches of it hold data; the rest is never written and stays
+    // empty in the sparse backing file.
+    const GIB: u64 = 1 << 30;
+    let size: u64 = 6_500_000_123;
+    let mut stick = Stick::formatted(8 * 1024, 64);
+    let volume = stick.open();
+    let allocation = volume
+        .allocate(&mut stick.device, "Win11_25H2_English_x64.iso", size)
+        .unwrap();
+    let extents = volume.extents(&allocation);
+    assert_eq!(extents.len(), 1, "an empty volume holds it in one piece");
+
+    // The start, either side of the 4 GiB line, and the very end.
+    let last_sector = size / SECTOR as u64 * SECTOR as u64;
+    let pieces = [
+        (0, pattern(70_000, 11)),
+        (4 * GIB - 4096, pattern(8192, 12)),
+        (
+            last_sector - 4096,
+            pattern((size - last_sector) as usize + 4096, 13),
+        ),
+    ];
+    for (offset, data) in &pieces {
+        let mut padded = data.clone();
+        padded.resize(data.len().next_multiple_of(SECTOR), 0);
+        stick
+            .device
+            .write_blocks(extents[0].lba + offset / SECTOR as u64, &padded)
+            .unwrap();
+    }
+    let mut volume = volume;
+    volume.commit(&mut stick.device, &allocation, NOW).unwrap();
+
+    let volume = stick.open();
+    assert_eq!(
+        volume.list(&mut stick.device).unwrap(),
+        vec![FileInfo {
+            name: "Win11_25H2_English_x64.iso".into(),
+            size,
+            is_directory: false,
+        }]
+    );
+    assert_eq!(
+        volume.total_bytes() - volume.free_bytes(),
+        (size.div_ceil(32 * 1024) + 3) * 32 * 1024,
+        "the file's clusters and the volume's own three are in use"
+    );
+    stick.assert_fsck_clean();
+
+    if cfg!(target_os = "macos") {
+        let image = stick.export();
+        let Some(device) = macos::attach(&image, true) else {
+            eprintln!("notice: could not attach the image; file not read by the system driver");
+            return;
+        };
+        let Some(mount) = macos::mount_point(&device) else {
+            macos::detach(&device);
+            panic!("macOS attached the volume but did not mount it");
+        };
+        let read = (|| -> std::io::Result<(u64, Vec<Vec<u8>>)> {
+            let mut file = File::open(mount.join("Win11_25H2_English_x64.iso"))?;
+            let len = file.metadata()?.len();
+            let mut found = Vec::new();
+            for (offset, data) in &pieces {
+                let mut buffer = vec![0u8; data.len()];
+                file.seek(SeekFrom::Start(*offset))?;
+                file.read_exact(&mut buffer)?;
+                found.push(buffer);
+            }
+            Ok((len, found))
+        })();
+        macos::detach(&device);
+        let (len, found) = read.expect("the system reads the file");
+        assert_eq!(len, size, "the system sees the full size");
+        for ((offset, data), read) in pieces.iter().zip(found) {
+            assert!(read == *data, "the system reads the bytes at {offset} back");
+        }
+    }
+
+    // Deleting it gives everything back.
+    stick
+        .open()
+        .delete(&mut stick.device, "win11_25h2_english_x64.ISO")
+        .unwrap();
+    let volume = stick.open();
+    assert_eq!(volume.total_bytes() - volume.free_bytes(), 3 * 32 * 1024);
+    stick.assert_fsck_clean();
+}
+
+#[test]
+fn a_file_that_fills_the_volume_exactly_fits_and_one_cluster_more_is_refused() {
+    let mut stick = Stick::formatted(64, 64);
+    let first = pattern(100_000, 21);
+    stick.add("first.iso", &first).unwrap();
+    let cluster = stick.open().cluster_bytes();
+    let free = stick.open().free_bytes();
+    stick.device.flush().unwrap();
+    let before = fs::read(stick.dir.path().join("stick.img")).unwrap();
+
+    // One cluster too big, and one byte too big: refused, nothing written.
+    for extra in [cluster, 1] {
+        let too_big = vec![0x5Au8; (free + extra) as usize];
+        assert_eq!(
+            stick.add("big.iso", &too_big),
+            Err(ExfatError::NoSpace {
+                needed: free + extra,
+                free
+            })
+        );
+    }
+    stick.device.flush().unwrap();
+    assert!(
+        fs::read(stick.dir.path().join("stick.img")).unwrap() == before,
+        "a refused file leaves every byte of the drive as it was"
+    );
+
+    let exact = pattern(free as usize, 22);
+    stick.add("exact.iso", &exact).unwrap();
+    assert_eq!(stick.open().free_bytes(), 0);
+    assert_eq!(
+        stick.add("more.iso", &[1]),
+        Err(ExfatError::NoSpace { needed: 1, free: 0 })
+    );
+    stick.assert_fsck_clean();
+    assert_system_reads(&mut stick, &[("first.iso", &first), ("exact.iso", &exact)]);
 }
 
 #[test]
