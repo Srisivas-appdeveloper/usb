@@ -86,6 +86,29 @@ class DeviceController extends ChangeNotifier {
     }
   }
 
+  /// Deletes an image from the checked multiboot drive, then reads the
+  /// drive again so the report shows what is really on it.
+  Future<void> deleteImage(UsbDeviceInfo device, String name) async {
+    if (checking) return;
+    checking = true;
+    failure = null;
+    notifyListeners();
+    try {
+      final fd = await platform.openUsb(device.deviceId);
+      try {
+        await core.deleteLibraryImage(usbFd: fd, name: name);
+        report = await core.probeUsb(fd);
+      } finally {
+        await platform.closeUsb(device.deviceId);
+      }
+    } catch (error) {
+      failure = AppFailure.from(error);
+    } finally {
+      checking = false;
+      notifyListeners();
+    }
+  }
+
   @override
   void dispose() {
     _usbChanges?.cancel();

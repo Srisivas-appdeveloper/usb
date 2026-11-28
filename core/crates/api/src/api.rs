@@ -5,8 +5,11 @@ use std::sync::OnceLock;
 
 use bootpilot_jobs as jobs;
 use bootpilot_jobs::flash::ImageSource;
+use bootpilot_jobs::multiboot::{self, LibraryState, VentoySource};
 use bootpilot_usbio::guard::{self, Eligibility};
 use bootpilot_usbio::{BlockDevice, DeviceError};
+use bootpilot_ventoy::PINNED_RELEASE;
+use flutter_rust_bridge::frb;
 
 use crate::frb_generated::StreamSink;
 
@@ -83,12 +86,61 @@ pub struct DeviceReport {
     /// refused.
     pub blocked_reason: Option<String>,
     pub warnings: Vec<String>,
+    /// The images on the drive, when it is a multiboot (Ventoy) drive.
+    pub multiboot: Option<Library>,
+    /// Set when the drive is laid out as a multiboot drive but its images
+    /// cannot be read; says why.
+    pub library_problem: Option<String>,
+}
+
+/// One image file on a multiboot drive.
+#[derive(Debug, Clone)]
+pub struct LibraryItem {
+    pub name: String,
+    pub bytes: i64,
+}
+
+/// The images on a multiboot drive and the room left for more.
+#[derive(Debug, Clone)]
+pub struct Library {
+    pub images: Vec<LibraryItem>,
+    pub free_bytes: i64,
+    pub total_bytes: i64,
+}
+
+impl From<bootpilot_ventoy::library::Library> for Library {
+    fn from(library: bootpilot_ventoy::library::Library) -> Self {
+        Library {
+            images: library
+                .images
+                .into_iter()
+                .map(|file| LibraryItem {
+                    name: file.name,
+                    bytes: signed(file.size),
+                })
+                .collect(),
+            free_bytes: signed(library.free_bytes),
+            total_bytes: signed(library.total_bytes),
+        }
+    }
+}
+
+/// The Ventoy release a multiboot drive is set up with. The app does not
+/// contain it: the user supplies the archive and the core checks its hash.
+#[derive(Debug, Clone)]
+pub struct VentoyRelease {
+    pub version: String,
+    pub file_name: String,
+    pub url: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlashState {
     Queued,
+    VerifyingDownload,
     AwaitingConfirm,
+    Partitioning,
+    Formatting,
     Writing,
     VerifyingWrite,
     Done,
@@ -100,7 +152,10 @@ impl From<jobs::JobState> for FlashState {
     fn from(state: jobs::JobState) -> Self {
         match state {
             jobs::JobState::Queued => FlashState::Queued,
+            jobs::JobState::VerifyingDownload => FlashState::VerifyingDownload,
             jobs::JobState::AwaitingConfirm => FlashState::AwaitingConfirm,
+            jobs::JobState::Partitioning => FlashState::Partitioning,
+            jobs::JobState::Formatting => FlashState::Formatting,
             jobs::JobState::Writing => FlashState::Writing,
             jobs::JobState::VerifyingWrite => FlashState::VerifyingWrite,
             jobs::JobState::Done => FlashState::Done,
@@ -250,19 +305,29 @@ pub fn init_core(state_dir: String) -> Result<(), ApiError> {
 /// Identifies the drive behind `usb_fd` and checks it against the safety
 /// rules. Does not write to the drive.
 pub fn probe_usb(usb_fd: i32) -> Result<DeviceReport, ApiError> {
-    let device = open_usb(usb_fd)?;
-    let facts = device.facts();
+    let mut device = open_usb(usb_fd)?;
+    let facts = device.facts().clone();
     let capacity_bytes = facts.capacity_bytes();
-    let (blocked_reason, warnings) = match guard::evaluate(facts) {
+    let (blocked_reason, warnings) = match guard::evaluate(&facts) {
         Eligibility::Allowed { warnings } => (
             None,
             warnings.iter().map(|warning| warning.message()).collect(),
         ),
         Eligibility::Blocked(reason) => (Some(reason.message()), Vec::new()),
     };
+    // Only a drive that may be used at all is looked into further.
+    let (library, library_problem) = if blocked_reason.is_none() {
+        match multiboot::read_library(device.as_mut())? {
+            LibraryState::NotVentoy => (None, None),
+            LibraryState::Ready(library) => (Some(library.into()), None),
+            LibraryState::Unreadable(problem) => (None, Some(problem)),
+        }
+    } else {
+        (None, None)
+    };
     Ok(DeviceReport {
-        vendor: facts.vendor.clone(),
-        product: facts.product.clone(),
+        vendor: facts.vendor,
+        product: facts.product,
         capacity_bytes: signed(capacity_bytes),
         capacity_exact: guard::format_exact_bytes(capacity_bytes),
         capacity_rounded: guard::format_capacity(capacity_bytes),
@@ -270,6 +335,8 @@ pub fn probe_usb(usb_fd: i32) -> Result<DeviceReport, ApiError> {
         removable: facts.removable,
         blocked_reason,
         warnings,
+        multiboot: library,
+        library_problem,
     })
 }
 
@@ -280,6 +347,48 @@ pub fn start_raw_flash(usb_fd: i32, image_fd: i32, image_name: String) -> Result
     let image = open_image(image_fd)?;
     let device = open_usb(usb_fd)?;
     Ok(manager()?.start(device, image, image_name)?)
+}
+
+/// Starts a multiboot job and returns its job id.
+///
+/// With `ventoy_archive_fd`, the drive is erased, set up as a Ventoy drive
+/// from that archive and the image copied onto it; the job stops in
+/// `AwaitingConfirm` first, exactly like a raw flash. Without it, the image
+/// is added to a drive that already is a Ventoy drive, which erases
+/// nothing. `image_fd` and `ventoy_archive_fd` are consumed.
+pub fn start_multiboot(
+    usb_fd: i32,
+    image_fd: i32,
+    image_name: String,
+    ventoy_archive_fd: Option<i32>,
+) -> Result<String, ApiError> {
+    let image = open_image(image_fd)?;
+    let setup = match ventoy_archive_fd {
+        Some(fd) => Some(VentoySource {
+            archive: open_image(fd)?,
+            release: PINNED_RELEASE,
+        }),
+        None => None,
+    };
+    let device = open_usb(usb_fd)?;
+    Ok(manager()?.start_multiboot(device, image, image_name, setup)?)
+}
+
+/// Deletes an image from the multiboot drive behind `usb_fd` and returns
+/// what is left on it.
+pub fn delete_library_image(usb_fd: i32, name: String) -> Result<Library, ApiError> {
+    let mut device = open_usb(usb_fd)?;
+    Ok(multiboot::delete_image(device.as_mut(), &name)?.into())
+}
+
+/// The Ventoy release multiboot drives are set up with.
+#[frb(sync)]
+pub fn ventoy_release() -> VentoyRelease {
+    VentoyRelease {
+        version: PINNED_RELEASE.version.to_string(),
+        file_name: PINNED_RELEASE.file_name.to_string(),
+        url: PINNED_RELEASE.url.to_string(),
+    }
 }
 
 /// Continues the interrupted job with a reconnected drive and the same

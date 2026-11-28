@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Flashes an image to the VM's virtual USB drive through BootPilot's real UI.
+"""Puts an image on the VM's virtual USB drive through BootPilot's real UI.
 
-    flash_test.py IMAGE.iso
+    flash_test.py IMAGE.iso                      raw flash
+    flash_test.py IMAGE.iso --ventoy ARCHIVE     set up a multiboot drive
 
 The script plays the user: it picks the image in the system file picker,
 chooses the drive, grants USB access, types the confirmation digits and
-waits for the result. It then checks that the SHA-256 the app reports after
-its read-back equals the SHA-256 of the image on the host.
+waits for the result. With --ventoy it first changes the kind of drive to
+"a multiboot drive" and hands the app the Ventoy release archive. It then
+checks that the SHA-256 the app reports after its read-back equals the
+SHA-256 of the image on the host.
 
 It drives the guest with adb only: `uiautomator dump` to see the screen and
 `input` to act on it. Every step leaves a screenshot and the screen's node
@@ -21,6 +24,7 @@ Environment:
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import os
 import re
@@ -118,22 +122,50 @@ def tap_when_shown(pattern: str, what: str, timeout: int = 60) -> None:
     tap(wait_for(pattern, what, timeout))
 
 
-def choose_image() -> None:
-    tap_when_shown(r"Image: not chosen", "the image token")
-    tap_when_shown(r"Choose a file", "the image sheet")
+def push_to_downloads(local: Path, name: str) -> None:
+    """Copies a file into the guest and makes the file picker see it."""
+    adb("push", str(local), f"/sdcard/Download/{name}", timeout=600)
+    adb(
+        "shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+        "-d", f"file:///sdcard/Download/{name}", check=False,
+    )
 
-    # The system file picker. It may open on Recent, where a file that was
-    # just pushed is not listed, so fall back to the Downloads root.
-    file_pattern = re.escape(GUEST_IMAGE_NAME)
+
+def pick_in_file_picker(name: str) -> None:
+    """Chooses a file in the system file picker, which is already open.
+
+    The picker may open on Recent, where a file that was just pushed is not
+    listed, so fall back to the Downloads root.
+    """
+    file_pattern = re.escape(name)
     try:
-        entry = wait_for(file_pattern, "the image in the file picker", timeout=15)
+        entry = wait_for(file_pattern, f"{name} in the file picker", timeout=15)
     except TestFailure:
         tap_when_shown(r"Show roots", "the file picker's menu")
         tap_when_shown(r"^Downloads?\b", "the Downloads root")
-        entry = wait_for(file_pattern, "the image in Downloads", timeout=30)
+        entry = wait_for(file_pattern, f"{name} in Downloads", timeout=30)
     snapshot("file_picker")
     tap(entry)
-    wait_for(rf"Image: {file_pattern}", "the chosen image in the sentence")
+
+
+def choose_image() -> None:
+    tap_when_shown(r"Image: not chosen", "the image token")
+    tap_when_shown(r"Choose a file", "the image sheet")
+    pick_in_file_picker(GUEST_IMAGE_NAME)
+    wait_for(rf"Image: {re.escape(GUEST_IMAGE_NAME)}", "the chosen image in the sentence")
+
+
+def choose_multiboot() -> None:
+    tap_when_shown(r"Kind of drive: a single bootable drive", "the kind-of-drive token")
+    tap_when_shown(r"A multiboot drive", "the multiboot choice")
+    wait_for(r"Kind of drive: a multiboot drive", "the multiboot sentence")
+
+
+def choose_ventoy_archive(name: str) -> None:
+    tap_when_shown(r"Choose the Ventoy file", "the Ventoy file prompt")
+    pick_in_file_picker(name)
+    wait_for(rf"Chosen: {re.escape(name)}", "the chosen Ventoy file")
+    snapshot("ventoy_file_chosen")
 
 
 def choose_drive() -> None:
@@ -197,18 +229,20 @@ def wait_for_result(timeout: int) -> str:
 
 
 def main() -> int:
-    image = Path(sys.argv[1])
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("image", type=Path)
+    parser.add_argument("--ventoy", type=Path, help="Ventoy release archive: set up a multiboot drive")
+    arguments = parser.parse_args()
+
+    image = arguments.image
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     expected_capacity = os.environ.get("VM_USB_BYTES")
     expected_sha256 = hashlib.sha256(image.read_bytes()).hexdigest()
     print(f"Image: {image} ({image.stat().st_size} bytes), sha256 {expected_sha256}")
 
-    adb("push", str(image), f"/sdcard/Download/{GUEST_IMAGE_NAME}", timeout=600)
-    # Make the file visible to the system file picker.
-    adb(
-        "shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
-        "-d", f"file:///sdcard/Download/{GUEST_IMAGE_NAME}", check=False,
-    )
+    push_to_downloads(image, GUEST_IMAGE_NAME)
+    if arguments.ventoy:
+        push_to_downloads(arguments.ventoy, arguments.ventoy.name)
     # The notification prompt would otherwise appear over the confirm screen.
     adb("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
     adb("logcat", "-c", check=False)
@@ -217,13 +251,17 @@ def main() -> int:
     try:
         wait_for(r"Image: not chosen", "the home screen", timeout=90)
         snapshot("home")
+        if arguments.ventoy:
+            choose_multiboot()
         choose_image()
         choose_drive()
+        if arguments.ventoy:
+            choose_ventoy_archive(arguments.ventoy.name)
         confirm_wipe(int(expected_capacity) if expected_capacity else None)
         result = wait_for_result(timeout=900)
 
         if "The drive is ready" not in result:
-            raise TestFailure(f"The flash did not succeed:\n{result}")
+            raise TestFailure(f"The job did not succeed:\n{result}")
         reported = re.search(r"SHA-256: ([0-9a-f]{64})", result)
         if reported is None:
             raise TestFailure(f"No SHA-256 on the result screen:\n{result}")

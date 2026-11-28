@@ -8,7 +8,11 @@
 pub mod control;
 pub mod flash;
 pub mod manager;
+pub mod multiboot;
 pub mod state;
+mod support;
+#[cfg(test)]
+mod test_support;
 pub mod types;
 
 pub use control::JobControl;

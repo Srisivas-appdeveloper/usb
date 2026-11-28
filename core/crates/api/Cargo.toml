@@ -12,6 +12,7 @@ crate-type = ["lib", "cdylib"]
 [dependencies]
 bootpilot_jobs.workspace = true
 bootpilot_usbio.workspace = true
+bootpilot_ventoy.workspace = true
 flutter_rust_bridge = { version = "=2.13.0", default-features = false, features = [
     "anyhow",
     "dart-opaque",

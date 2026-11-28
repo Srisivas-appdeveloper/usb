@@ -10,10 +10,18 @@ use bootpilot_usbio::BlockDevice;
 
 use crate::control::JobControl;
 use crate::flash::{self, EventSink, FlashJob, ImageSource};
+use crate::multiboot::{self, MultibootJob, VentoySource};
 use crate::state::{PersistedJob, StateStore};
 use crate::types::{ErrorCode, JobError, JobEvent};
 
 pub type Listener = Box<dyn Fn(&JobEvent) + Send>;
+
+fn new_job_id() -> String {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis());
+    format!("j_{millis:x}")
+}
 
 #[derive(Default)]
 struct Hub {
@@ -60,10 +68,12 @@ impl JobManager {
         image: Box<dyn ImageSource>,
         image_name: String,
     ) -> Result<String, JobError> {
-        let millis = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_millis());
-        self.launch(format!("j_{millis:x}"), image_name, None, device, image)
+        let job_id = new_job_id();
+        let store = self.store.clone();
+        self.launch(job_id.clone(), move |control, emit| {
+            let job = FlashJob::new(job_id, image_name, None, store, control, emit);
+            flash::run(job, device, image);
+        })
     }
 
     /// Continues the interrupted job on record with a freshly opened device
@@ -79,22 +89,37 @@ impl JobManager {
                 "there is no interrupted job to resume",
             )
         })?;
-        self.launch(
-            record.job_id.clone(),
-            record.image_name.clone(),
-            Some(record),
-            device,
-            image,
-        )
+        let job_id = record.job_id.clone();
+        let store = self.store.clone();
+        self.launch(job_id.clone(), move |control, emit| {
+            let image_name = record.image_name.clone();
+            let job = FlashJob::new(job_id, image_name, Some(record), store, control, emit);
+            flash::run(job, device, image);
+        })
     }
 
+    /// Starts a multiboot job: with `setup`, erase the drive, make it a
+    /// Ventoy drive and copy `image` onto it; without, add `image` to a
+    /// drive that already is one.
+    pub fn start_multiboot(
+        &self,
+        device: Box<dyn BlockDevice>,
+        image: Box<dyn ImageSource>,
+        image_name: String,
+        setup: Option<VentoySource>,
+    ) -> Result<String, JobError> {
+        let job_id = new_job_id();
+        self.launch(job_id.clone(), move |control, emit| {
+            let job = MultibootJob::new(job_id, image_name, setup, control, emit);
+            multiboot::run(job, device, image);
+        })
+    }
+
+    /// Runs `job` on its own thread as the one active job.
     fn launch(
         &self,
         job_id: String,
-        image_name: String,
-        resume_from: Option<PersistedJob>,
-        device: Box<dyn BlockDevice>,
-        image: Box<dyn ImageSource>,
+        job: impl FnOnce(Arc<JobControl>, EventSink) + Send + 'static,
     ) -> Result<String, JobError> {
         let mut active = self.active.lock().unwrap();
         if let Some(current) = active.as_ref().filter(|current| current.is_running()) {
@@ -116,15 +141,8 @@ impl JobManager {
                 hub.last = Some(event);
             })
         };
-        let job = FlashJob::new(
-            job_id.clone(),
-            image_name,
-            resume_from,
-            self.store.clone(),
-            Arc::clone(&control),
-            emit,
-        );
-        thread::spawn(move || flash::run(job, device, image));
+        let job_control = Arc::clone(&control);
+        thread::spawn(move || job(job_control, emit));
 
         *active = Some(Active {
             job_id: job_id.clone(),

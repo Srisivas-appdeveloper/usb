@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `from_device`, `manager`, `new`, `open_image`, `open_usb`, `signed`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`
 
 /// Sets the directory holding the resumable job record. Call once at start.
 Future<void> initCore({required String stateDir}) =>
@@ -30,6 +30,35 @@ Future<String> startRawFlash({
   imageFd: imageFd,
   imageName: imageName,
 );
+
+/// Starts a multiboot job and returns its job id.
+///
+/// With `ventoy_archive_fd`, the drive is erased, set up as a Ventoy drive
+/// from that archive and the image copied onto it; the job stops in
+/// `AwaitingConfirm` first, exactly like a raw flash. Without it, the image
+/// is added to a drive that already is a Ventoy drive, which erases
+/// nothing. `image_fd` and `ventoy_archive_fd` are consumed.
+Future<String> startMultiboot({
+  required int usbFd,
+  required int imageFd,
+  required String imageName,
+  int? ventoyArchiveFd,
+}) => RustLib.instance.api.crateApiStartMultiboot(
+  usbFd: usbFd,
+  imageFd: imageFd,
+  imageName: imageName,
+  ventoyArchiveFd: ventoyArchiveFd,
+);
+
+/// Deletes an image from the multiboot drive behind `usb_fd` and returns
+/// what is left on it.
+Future<Library> deleteLibraryImage({
+  required int usbFd,
+  required String name,
+}) => RustLib.instance.api.crateApiDeleteLibraryImage(usbFd: usbFd, name: name);
+
+/// The Ventoy release multiboot drives are set up with.
+VentoyRelease ventoyRelease() => RustLib.instance.api.crateApiVentoyRelease();
 
 /// Continues the interrupted job with a reconnected drive and the same
 /// image. Confirmation is required again.
@@ -157,6 +186,13 @@ class DeviceReport {
   final String? blockedReason;
   final List<String> warnings;
 
+  /// The images on the drive, when it is a multiboot (Ventoy) drive.
+  final Library? multiboot;
+
+  /// Set when the drive is laid out as a multiboot drive but its images
+  /// cannot be read; says why.
+  final String? libraryProblem;
+
   const DeviceReport({
     required this.vendor,
     required this.product,
@@ -167,6 +203,8 @@ class DeviceReport {
     required this.removable,
     this.blockedReason,
     required this.warnings,
+    this.multiboot,
+    this.libraryProblem,
   });
 
   @override
@@ -179,7 +217,9 @@ class DeviceReport {
       blockSize.hashCode ^
       removable.hashCode ^
       blockedReason.hashCode ^
-      warnings.hashCode;
+      warnings.hashCode ^
+      multiboot.hashCode ^
+      libraryProblem.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -194,12 +234,17 @@ class DeviceReport {
           blockSize == other.blockSize &&
           removable == other.removable &&
           blockedReason == other.blockedReason &&
-          warnings == other.warnings;
+          warnings == other.warnings &&
+          multiboot == other.multiboot &&
+          libraryProblem == other.libraryProblem;
 }
 
 enum FlashState {
   queued,
+  verifyingDownload,
   awaitingConfirm,
+  partitioning,
+  formatting,
   writing,
   verifyingWrite,
   done,
@@ -308,4 +353,75 @@ class JobEvent {
           message == other.message &&
           confirm == other.confirm &&
           error == other.error;
+}
+
+/// The images on a multiboot drive and the room left for more.
+class Library {
+  final List<LibraryItem> images;
+  final PlatformInt64 freeBytes;
+  final PlatformInt64 totalBytes;
+
+  const Library({
+    required this.images,
+    required this.freeBytes,
+    required this.totalBytes,
+  });
+
+  @override
+  int get hashCode =>
+      images.hashCode ^ freeBytes.hashCode ^ totalBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Library &&
+          runtimeType == other.runtimeType &&
+          images == other.images &&
+          freeBytes == other.freeBytes &&
+          totalBytes == other.totalBytes;
+}
+
+/// One image file on a multiboot drive.
+class LibraryItem {
+  final String name;
+  final PlatformInt64 bytes;
+
+  const LibraryItem({required this.name, required this.bytes});
+
+  @override
+  int get hashCode => name.hashCode ^ bytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LibraryItem &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          bytes == other.bytes;
+}
+
+/// The Ventoy release a multiboot drive is set up with. The app does not
+/// contain it: the user supplies the archive and the core checks its hash.
+class VentoyRelease {
+  final String version;
+  final String fileName;
+  final String url;
+
+  const VentoyRelease({
+    required this.version,
+    required this.fileName,
+    required this.url,
+  });
+
+  @override
+  int get hashCode => version.hashCode ^ fileName.hashCode ^ url.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VentoyRelease &&
+          runtimeType == other.runtimeType &&
+          version == other.version &&
+          fileName == other.fileName &&
+          url == other.url;
 }

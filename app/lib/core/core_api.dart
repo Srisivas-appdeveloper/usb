@@ -7,7 +7,10 @@ export '../bridge/api.dart'
         DeviceReport,
         FlashState,
         InterruptedJob,
-        JobEvent;
+        JobEvent,
+        Library,
+        LibraryItem,
+        VentoyRelease;
 
 /// The Rust core as the UI sees it. An interface so screens and controllers
 /// can be tested without the native library.
@@ -21,6 +24,24 @@ abstract interface class CoreApi {
   });
 
   Future<String> resumeFlash({required int usbFd, required int imageFd});
+
+  /// Starts a multiboot job. With [ventoyArchiveFd] the drive is erased and
+  /// set up first; without it the image is added to a Ventoy drive.
+  Future<String> startMultiboot({
+    required int usbFd,
+    required int imageFd,
+    required String imageName,
+    int? ventoyArchiveFd,
+  });
+
+  /// Deletes an image from a multiboot drive and returns what is left.
+  Future<bridge.Library> deleteLibraryImage({
+    required int usbFd,
+    required String name,
+  });
+
+  /// The Ventoy release multiboot drives are set up with.
+  bridge.VentoyRelease ventoyRelease();
 
   Stream<bridge.JobEvent> jobEvents(String jobId);
 
@@ -56,6 +77,28 @@ class RustCoreApi implements CoreApi {
   @override
   Future<String> resumeFlash({required int usbFd, required int imageFd}) =>
       bridge.resumeFlash(usbFd: usbFd, imageFd: imageFd);
+
+  @override
+  Future<String> startMultiboot({
+    required int usbFd,
+    required int imageFd,
+    required String imageName,
+    int? ventoyArchiveFd,
+  }) => bridge.startMultiboot(
+    usbFd: usbFd,
+    imageFd: imageFd,
+    imageName: imageName,
+    ventoyArchiveFd: ventoyArchiveFd,
+  );
+
+  @override
+  Future<bridge.Library> deleteLibraryImage({
+    required int usbFd,
+    required String name,
+  }) => bridge.deleteLibraryImage(usbFd: usbFd, name: name);
+
+  @override
+  bridge.VentoyRelease ventoyRelease() => bridge.ventoyRelease();
 
   @override
   Stream<bridge.JobEvent> jobEvents(String jobId) =>

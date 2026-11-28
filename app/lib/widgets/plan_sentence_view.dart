@@ -12,6 +12,7 @@ class PlanSentenceView extends StatelessWidget {
     required this.driveState,
     required this.onImageTap,
     required this.onDriveTap,
+    required this.onModeTap,
   });
 
   final PlanSentence sentence;
@@ -19,6 +20,7 @@ class PlanSentenceView extends StatelessWidget {
   final TokenState driveState;
   final VoidCallback onImageTap;
   final VoidCallback onDriveTap;
+  final VoidCallback onModeTap;
 
   @override
   Widget build(BuildContext context) {
@@ -58,7 +60,20 @@ class PlanSentenceView extends StatelessWidget {
             state: driveState,
             onTap: onDriveTap,
           ),
-          ...words(sentence.closing),
+          if (sentence.resuming)
+            ...words('where it stopped.')
+          else ...[
+            ...words('as'),
+            // The sentence ends on this token, so it carries no full stop
+            // that could wrap onto a line of its own.
+            SentenceToken(
+              key: const ValueKey('token-mode'),
+              label: sentence.mode.phrase,
+              semanticLabel: 'Kind of drive: ${sentence.mode.phrase}',
+              state: TokenState.accepted,
+              onTap: onModeTap,
+            ),
+          ],
         ],
       ),
     );

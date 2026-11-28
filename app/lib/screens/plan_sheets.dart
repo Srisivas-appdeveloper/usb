@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../format.dart';
+import '../plan/plan_sentence.dart';
 import '../state/app_scope.dart';
 import '../theme.dart';
 import '../widgets/notice.dart';
@@ -8,6 +9,10 @@ import '../widgets/notice.dart';
 /// Opens the sheet for the image part of the plan.
 Future<void> showImageSheet(BuildContext context) =>
     _showSheet(context, const _ImageSheet());
+
+/// Opens the sheet for the kind of drive to make.
+Future<void> showModeSheet(BuildContext context) =>
+    _showSheet(context, const _ModeSheet());
 
 /// Opens the sheet for the drive part of the plan.
 Future<void> showDriveSheet(BuildContext context) =>
@@ -171,6 +176,67 @@ class _DriveSheet extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+class _ModeSheet extends StatelessWidget {
+  const _ModeSheet();
+
+  static const _explanations = {
+    PlanMode.raw:
+        'The image is written over the whole drive, which then boots that '
+        'one system. For Linux installers and other hybrid images.',
+    PlanMode.multiboot:
+        'The drive is set up once with Ventoy. Images are then copied onto '
+        'it as files, and you pick one when the computer starts. Needed '
+        'for Windows ISOs.',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final flash = AppScope.of(context).flash;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const _SheetTitle('What kind of drive?'),
+        for (final mode in PlanMode.values)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Material(
+              color: scheme.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(16),
+              clipBehavior: Clip.antiAlias,
+              child: ListTile(
+                minTileHeight: 64,
+                contentPadding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                title: Text(
+                  // Capitalised: here the phrase starts a line.
+                  '${mode.phrase[0].toUpperCase()}${mode.phrase.substring(1)}',
+                  style: theme.textTheme.titleMedium,
+                ),
+                subtitle: Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(_explanations[mode]!),
+                ),
+                trailing: flash.mode == mode
+                    ? Icon(
+                        Icons.check,
+                        color: scheme.primary,
+                        semanticLabel: 'Chosen',
+                      )
+                    : null,
+                onTap: () {
+                  flash.setMode(mode);
+                  Navigator.pop(context);
+                },
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

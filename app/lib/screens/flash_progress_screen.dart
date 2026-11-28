@@ -68,7 +68,8 @@ class FlashProgressScreen extends StatelessWidget {
           flash.prompt?.product ?? '',
         ].where((part) => part.trim().isNotEmpty).join(' ');
         final driveName = drive.isEmpty ? 'the drive' : drive;
-        final imageName = flash.prompt?.imageName ?? 'the image';
+        final imageName =
+            flash.prompt?.imageName ?? flash.image?.name ?? 'the image';
 
         final (label, headline) = switch (state) {
           FlashState.writing => (
@@ -79,6 +80,12 @@ class FlashProgressScreen extends StatelessWidget {
             'Flashing',
             'Checking every byte on $driveName',
           ),
+          FlashState.verifyingDownload => (
+            'Setting up',
+            'Checking the Ventoy file',
+          ),
+          FlashState.partitioning => ('Setting up', 'Preparing $driveName'),
+          FlashState.formatting => ('Setting up', 'Formatting $driveName'),
           FlashState.done => ('Finished', 'The drive is ready'),
           FlashState.failed => ('Flash failed', 'The drive was not finished'),
           FlashState.cancelled => ('Cancelled', 'Flashing was cancelled'),

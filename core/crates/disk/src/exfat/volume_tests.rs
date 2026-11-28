@@ -1,0 +1,437 @@
+//! Tests of the exFAT formatter and driver against a sparse file.
+//!
+//! Besides this crate's own reader, every volume is checked by the
+//! operating system's exFAT checker (`fsck.exfat` from exfatprogs on Linux,
+//! `fsck_exfat` on macOS), and on macOS it is also mounted so the system's
+//! own driver reads the files back. Set `BOOTPILOT_REQUIRE_FSCK=1` to make
+//! a missing checker a failure instead of a notice, as CI does.
+
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::PathBuf;
+
+use bootpilot_usbio::{BlockDevice, DeviceFacts};
+
+use super::*;
+use crate::testing::{macos, system_fsck};
+use crate::EmulatedBlockDevice;
+
+const MIB: u64 = 1 << 20;
+/// The volume does not start at the beginning of the device, as on a
+/// partitioned drive.
+const START_LBA: u64 = 2048;
+const NOW: u64 = 1_795_861_231;
+
+struct Stick {
+    dir: tempfile::TempDir,
+    device: EmulatedBlockDevice,
+    region: Region,
+}
+
+impl Stick {
+    fn formatted(megabytes: u64, cluster_sectors: u32) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let sectors = megabytes * MIB / SECTOR as u64;
+        let facts = DeviceFacts {
+            vendor: "Emulated".into(),
+            product: "Stick".into(),
+            block_size: SECTOR as u32,
+            block_count: START_LBA + sectors,
+            removable: true,
+        };
+        let mut device = EmulatedBlockDevice::create(&dir.path().join("stick.img"), facts).unwrap();
+        let region = Region {
+            start_lba: START_LBA,
+            sectors,
+        };
+        format(
+            &mut device,
+            region,
+            &FormatOptions {
+                label: "Ventoy".into(),
+                cluster_sectors,
+                serial: 0x1234_ABCD,
+            },
+        )
+        .unwrap();
+        Stick {
+            dir,
+            device,
+            region,
+        }
+    }
+
+    fn open(&mut self) -> Volume {
+        Volume::open(&mut self.device, self.region).unwrap()
+    }
+
+    fn add(&mut self, name: &str, data: &[u8]) -> Result<(), ExfatError> {
+        let mut volume = self.open();
+        let allocation = volume.allocate(&mut self.device, name, data.len() as u64)?;
+        self.write_data(&volume, &allocation, data);
+        volume.commit(&mut self.device, &allocation, NOW)
+    }
+
+    fn write_data(&mut self, volume: &Volume, allocation: &Allocation, data: &[u8]) {
+        let mut remaining = data;
+        for extent in volume.extents(allocation) {
+            let take = remaining.len().min(extent.sectors as usize * SECTOR);
+            let mut chunk = remaining[..take].to_vec();
+            chunk.resize(take.next_multiple_of(SECTOR), 0);
+            self.device.write_blocks(extent.lba, &chunk).unwrap();
+            remaining = &remaining[take..];
+        }
+        assert!(remaining.is_empty(), "the allocation holds the whole file");
+    }
+
+    fn names(&mut self) -> Vec<String> {
+        let volume = self.open();
+        volume
+            .list(&mut self.device)
+            .unwrap()
+            .into_iter()
+            .map(|file| file.name)
+            .collect()
+    }
+
+    /// Copies the volume out of the device image into a file of its own.
+    fn export(&mut self) -> PathBuf {
+        self.device.flush().unwrap();
+        let path = self.dir.path().join("volume.img");
+        let mut source = File::open(self.dir.path().join("stick.img")).unwrap();
+        source
+            .seek(SeekFrom::Start(self.region.start_lba * SECTOR as u64))
+            .unwrap();
+        let mut target = File::create(&path).unwrap();
+        let mut buffer = vec![0u8; MIB as usize];
+        let mut remaining = self.region.sectors * SECTOR as u64;
+        while remaining > 0 {
+            let len = remaining.min(MIB) as usize;
+            source.read_exact(&mut buffer[..len]).unwrap();
+            target.write_all(&buffer[..len]).unwrap();
+            remaining -= len as u64;
+        }
+        path
+    }
+
+    /// Has the operating system's checker examine the volume.
+    fn assert_fsck_clean(&mut self) {
+        let image = self.export();
+        match system_fsck(&image) {
+            Some(Ok(())) => {}
+            Some(Err(report)) => panic!("the system's exFAT checker found problems:\n{report}"),
+            None if std::env::var_os("BOOTPILOT_REQUIRE_FSCK").is_some() => {
+                panic!("no exFAT checker is installed, and BOOTPILOT_REQUIRE_FSCK is set")
+            }
+            None => eprintln!("notice: no exFAT checker installed; volume not checked externally"),
+        }
+    }
+}
+
+/// On macOS, has the system's exFAT driver read every listed file and
+/// compares it with what was written.
+fn assert_system_reads(stick: &mut Stick, expected: &[(&str, &[u8])]) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let image = stick.export();
+    let Some(device) = macos::attach(&image, true) else {
+        eprintln!("notice: could not attach the image; files not read by the system driver");
+        return;
+    };
+    let Some(mount) = macos::mount_point(&device) else {
+        macos::detach(&device);
+        panic!("macOS attached the volume but did not mount it");
+    };
+    let seen = fs::read_dir(&mount)
+        .unwrap()
+        .filter(|entry| {
+            !entry
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with('.')
+        })
+        .count();
+    let contents: Vec<Vec<u8>> = expected
+        .iter()
+        .map(|(name, _)| fs::read(mount.join(name)).unwrap_or_default())
+        .collect();
+    macos::detach(&device);
+
+    // macOS reports names in decomposed Unicode form, so the listing is
+    // compared by count and each file is opened by its own name.
+    assert_eq!(
+        seen,
+        expected.len(),
+        "the system lists the same number of files"
+    );
+    for ((name, data), read) in expected.iter().zip(contents) {
+        assert!(read == *data, "the system reads {name} back unchanged");
+    }
+}
+
+fn pattern(len: usize, seed: u32) -> Vec<u8> {
+    let mut state = seed | 1;
+    (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as u8
+        })
+        .collect()
+}
+
+#[test]
+fn a_new_volume_is_empty_labelled_and_clean() {
+    for cluster_sectors in [64, 256] {
+        let mut stick = Stick::formatted(96, cluster_sectors);
+        let volume = stick.open();
+        assert_eq!(volume.cluster_bytes(), u64::from(cluster_sectors) * 512);
+        assert_eq!(volume.list(&mut stick.device).unwrap(), vec![]);
+        assert_eq!(
+            volume.label(&mut stick.device).unwrap().as_deref(),
+            Some("Ventoy")
+        );
+        // Only the bitmap, the up-case table and the top folder are used.
+        assert!(volume.total_bytes() - volume.free_bytes() <= 3 * volume.cluster_bytes());
+        stick.assert_fsck_clean();
+    }
+}
+
+#[test]
+fn an_added_file_is_listed_and_read_back_by_the_system() {
+    let mut stick = Stick::formatted(96, 64);
+    let data = pattern(3 * 32 * 1024 + 4321, 7);
+    stick
+        .add("ubuntu-24.04.3-desktop-amd64.iso", &data)
+        .unwrap();
+
+    let volume = stick.open();
+    assert_eq!(
+        volume.list(&mut stick.device).unwrap(),
+        vec![FileInfo {
+            name: "ubuntu-24.04.3-desktop-amd64.iso".into(),
+            size: data.len() as u64,
+            is_directory: false,
+        }]
+    );
+    stick.assert_fsck_clean();
+    assert_system_reads(&mut stick, &[("ubuntu-24.04.3-desktop-amd64.iso", &data)]);
+}
+
+#[test]
+fn names_with_non_ascii_letters_and_many_characters_work() {
+    let mut stick = Stick::formatted(64, 64);
+    let long = format!("{}.iso", "a-long-name-".repeat(12));
+    let data = pattern(70_000, 3);
+    stick.add("Café Linux é.iso", &data).unwrap();
+    stick.add(&long, &data).unwrap();
+
+    assert_eq!(
+        stick.names(),
+        vec!["Café Linux é.iso".to_string(), long.clone()]
+    );
+    stick.assert_fsck_clean();
+    assert_system_reads(&mut stick, &[("Café Linux é.iso", &data), (&long, &data)]);
+}
+
+#[test]
+fn a_file_that_does_not_fit_in_one_piece_is_split_and_still_valid() {
+    let mut stick = Stick::formatted(64, 64);
+    let cluster = 32 * 1024;
+    let a = pattern(100 * cluster, 1);
+    let b = pattern(10 * cluster, 2);
+    stick.add("a.iso", &a).unwrap();
+    stick.add("b.iso", &b).unwrap();
+
+    // Fill the rest, then free the first file: the only free space is now
+    // the 100-cluster hole.
+    let rest = stick.open().free_bytes() as usize;
+    let filler = pattern(rest, 3);
+    stick.add("filler.iso", &filler).unwrap();
+    stick.open().delete(&mut stick.device, "a.iso").unwrap();
+    stick.open().delete(&mut stick.device, "b.iso").unwrap();
+
+    // 105 clusters cannot fit in either hole alone.
+    let c = pattern(105 * cluster, 4);
+    stick.add("c.iso", &c).unwrap();
+    {
+        let volume = stick.open();
+        let allocation_free = volume.free_bytes();
+        assert_eq!(allocation_free, 5 * cluster as u64);
+    }
+    assert_eq!(
+        stick.names(),
+        vec!["c.iso".to_string(), "filler.iso".to_string()]
+    );
+    stick.assert_fsck_clean();
+    assert_system_reads(&mut stick, &[("c.iso", &c), ("filler.iso", &filler)]);
+
+    // Deleting the split file gives every cluster back.
+    stick.open().delete(&mut stick.device, "c.iso").unwrap();
+    assert_eq!(stick.open().free_bytes(), 110 * cluster as u64);
+    stick.assert_fsck_clean();
+}
+
+#[test]
+fn deleting_frees_the_space_and_the_name() {
+    let mut stick = Stick::formatted(64, 64);
+    let empty = stick.open().free_bytes();
+    let data = pattern(500_000, 5);
+    stick.add("one.iso", &data).unwrap();
+    stick.add("two.iso", &data).unwrap();
+
+    stick.open().delete(&mut stick.device, "ONE.ISO").unwrap();
+    assert_eq!(stick.names(), vec!["two.iso".to_string()]);
+    stick.assert_fsck_clean();
+
+    stick.open().delete(&mut stick.device, "two.iso").unwrap();
+    assert_eq!(stick.open().free_bytes(), empty);
+    assert_eq!(
+        stick.open().delete(&mut stick.device, "two.iso"),
+        Err(ExfatError::NotFound("two.iso".into()))
+    );
+    stick.add("one.iso", &data).unwrap();
+    stick.assert_fsck_clean();
+    assert_system_reads(&mut stick, &[("one.iso", &data)]);
+}
+
+#[test]
+fn an_interrupted_copy_leaves_the_volume_as_it_was() {
+    let mut stick = Stick::formatted(64, 64);
+    let kept = pattern(200_000, 6);
+    stick.add("kept.iso", &kept).unwrap();
+    let free = stick.open().free_bytes();
+
+    // Allocate and write the data, but never commit: the unplug case.
+    let volume = stick.open();
+    let data = pattern(1_000_000, 7);
+    let allocation = volume
+        .allocate(&mut stick.device, "lost.iso", data.len() as u64)
+        .unwrap();
+    stick.write_data(&volume, &allocation, &data);
+
+    assert_eq!(stick.names(), vec!["kept.iso".to_string()]);
+    assert_eq!(stick.open().free_bytes(), free);
+    stick.assert_fsck_clean();
+    assert_system_reads(&mut stick, &[("kept.iso", &kept)]);
+}
+
+#[test]
+fn unusable_requests_are_refused_with_the_reason() {
+    let mut stick = Stick::formatted(64, 64);
+    stick.add("Linux.iso", &pattern(10_000, 8)).unwrap();
+
+    assert_eq!(
+        stick.add("LINUX.ISO", &[1]),
+        Err(ExfatError::NameExists("LINUX.ISO".into()))
+    );
+    for name in ["", "a/b.iso", "what?.iso", "trailing.", "bad\u{7}.iso"] {
+        assert_eq!(
+            stick.add(name, &[1]),
+            Err(ExfatError::NameInvalid(name.into()))
+        );
+    }
+    assert_eq!(stick.add("empty.iso", &[]), Err(ExfatError::EmptyFile));
+
+    let volume = stick.open();
+    let free = volume.free_bytes();
+    assert_eq!(
+        volume.allocate(&mut stick.device, "huge.iso", free + 1),
+        Err(ExfatError::NoSpace {
+            needed: free + 1,
+            free
+        })
+    );
+    volume
+        .allocate(&mut stick.device, "exact.iso", free)
+        .unwrap();
+}
+
+#[test]
+fn a_full_top_folder_is_reported() {
+    // One-sector clusters give a top folder of 16 entries: three for the
+    // volume itself, then four files of three entries each.
+    let mut stick = Stick::formatted(8, 1);
+    for index in 0..4 {
+        stick
+            .add(&format!("{index}.iso"), &[index as u8; 700])
+            .unwrap();
+    }
+    assert_eq!(
+        stick.add("4.iso", &[4; 700]),
+        Err(ExfatError::DirectoryFull)
+    );
+
+    // A deleted file's entries are reused.
+    stick.open().delete(&mut stick.device, "1.iso").unwrap();
+    stick.add("5.iso", &[5; 700]).unwrap();
+    assert_eq!(stick.names(), ["0.iso", "5.iso", "2.iso", "3.iso"]);
+    stick.assert_fsck_clean();
+}
+
+#[test]
+fn something_that_is_not_exfat_is_not_opened() {
+    let mut stick = Stick::formatted(64, 64);
+    let region = stick.region;
+
+    let mut boot = vec![0u8; SECTOR];
+    stick
+        .device
+        .read_blocks(region.start_lba, &mut boot)
+        .unwrap();
+    boot[100] ^= 0xFF; // the serial number, covered by the checksum
+    stick.device.write_blocks(region.start_lba, &boot).unwrap();
+    assert!(matches!(
+        Volume::open(&mut stick.device, region),
+        Err(ExfatError::Corrupt(_))
+    ));
+
+    stick
+        .device
+        .write_blocks(region.start_lba, &vec![0u8; SECTOR])
+        .unwrap();
+    assert!(matches!(
+        Volume::open(&mut stick.device, region),
+        Err(ExfatError::NotExfat(_))
+    ));
+}
+
+#[test]
+fn volumes_too_small_to_hold_anything_are_not_formatted() {
+    let dir = tempfile::tempdir().unwrap();
+    let facts = DeviceFacts {
+        vendor: "Emulated".into(),
+        product: "Stick".into(),
+        block_size: 512,
+        block_count: 4096,
+        removable: true,
+    };
+    let mut device = EmulatedBlockDevice::create(&dir.path().join("tiny.img"), facts).unwrap();
+    let result = format(
+        &mut device,
+        Region {
+            start_lba: 0,
+            sectors: 2000,
+        },
+        &FormatOptions {
+            label: "Ventoy".into(),
+            cluster_sectors: 64,
+            serial: 1,
+        },
+    );
+    assert!(matches!(result, Err(ExfatError::BadGeometry(_))));
+}
+
+#[test]
+fn the_capacity_promised_before_formatting_is_what_a_new_volume_has() {
+    for (megabytes, cluster_sectors) in [(64, 64), (300, 256)] {
+        let mut stick = Stick::formatted(megabytes, cluster_sectors);
+        let promised =
+            capacity_when_empty(megabytes * MIB / SECTOR as u64, cluster_sectors).unwrap();
+        assert_eq!(stick.open().free_bytes(), promised);
+    }
+}

@@ -6,7 +6,11 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum JobState {
     Queued,
+    /// Checking a downloaded file before it is used.
+    VerifyingDownload,
     AwaitingConfirm,
+    Partitioning,
+    Formatting,
     Writing,
     VerifyingWrite,
     Done,
@@ -39,6 +43,14 @@ pub enum ErrorCode {
     UsbWriteProtected,
     UsbReadFailed,
     VerifyFailed,
+    VentoyArchiveInvalid,
+    NotVentoy,
+    FormatFailed,
+    FilesystemError,
+    NoSpace,
+    ImageNameInvalid,
+    ImageExists,
+    ImageNotFound,
     StateIo,
     Busy,
     JobNotFound,
@@ -60,6 +72,14 @@ impl ErrorCode {
             ErrorCode::UsbWriteProtected => "USB_WRITE_PROTECTED",
             ErrorCode::UsbReadFailed => "USB_READ_FAILED",
             ErrorCode::VerifyFailed => "VERIFY_FAILED",
+            ErrorCode::VentoyArchiveInvalid => "VENTOY_ARCHIVE_INVALID",
+            ErrorCode::NotVentoy => "NOT_VENTOY",
+            ErrorCode::FormatFailed => "FORMAT_FAILED",
+            ErrorCode::FilesystemError => "FILESYSTEM_ERROR",
+            ErrorCode::NoSpace => "NO_SPACE",
+            ErrorCode::ImageNameInvalid => "IMAGE_NAME_INVALID",
+            ErrorCode::ImageExists => "IMAGE_EXISTS",
+            ErrorCode::ImageNotFound => "IMAGE_NOT_FOUND",
             ErrorCode::StateIo => "STATE_IO",
             ErrorCode::Busy => "BUSY",
             ErrorCode::JobNotFound => "JOB_NOT_FOUND",
@@ -115,6 +135,28 @@ impl ErrorCode {
                 "The drive did not store the data correctly. Flash it again; if verification \
                  fails again the drive is faulty or reports a false capacity."
             }
+            ErrorCode::VentoyArchiveInvalid => {
+                "Download the Ventoy archive again from ventoy.net or its GitHub releases page, \
+                 and choose the file exactly as downloaded."
+            }
+            ErrorCode::NotVentoy => "Set this drive up as a multiboot drive first. That erases it.",
+            ErrorCode::FormatFailed => {
+                "Unplug the drive, plug it back in and start again. If it keeps failing, the \
+                 drive may be faulty."
+            }
+            ErrorCode::FilesystemError => {
+                "Check the drive on a computer, or set it up again as a multiboot drive. \
+                 Setting it up again erases it."
+            }
+            ErrorCode::NoSpace => "Delete an image from the drive, or use a larger drive.",
+            ErrorCode::ImageNameInvalid => {
+                "Rename the file so it has none of the characters \" * / : < > ? \\ | and does \
+                 not end in a dot or a space."
+            }
+            ErrorCode::ImageExists => {
+                "Delete the image of that name from the drive first, or rename the file."
+            }
+            ErrorCode::ImageNotFound => "Check the drive again to see what is on it now.",
             ErrorCode::StateIo => "Free up some storage on the phone and try again.",
             ErrorCode::Busy => "Wait for the current job to finish, or cancel it first.",
             ErrorCode::JobNotFound => "Start a new flash job.",
@@ -138,6 +180,16 @@ impl JobError {
             recoverable: code.recoverable(),
             hint: code.hint().to_string(),
         }
+    }
+
+    /// The same error for a job that cannot be resumed: it is not
+    /// recoverable, and `hint` says what starting again involves.
+    pub fn for_restart(mut self, hint: &str) -> Self {
+        if self.recoverable {
+            self.recoverable = false;
+            self.hint = hint.to_string();
+        }
+        self
     }
 }
 
