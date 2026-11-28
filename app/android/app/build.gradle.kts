@@ -18,6 +18,12 @@ val keyProperties =
         }
     }
 
+// The CPU architecture to build for. Releases are arm64-v8a only. The
+// virtual USB test passes -PbootpilotAbi=x86_64 to run the same code in an
+// x86_64 Android virtual machine.
+val abi: String = (findProperty("bootpilotAbi") as String?) ?: "arm64-v8a"
+require(abi in setOf("arm64-v8a", "x86_64")) { "Unsupported bootpilotAbi: $abi" }
+
 android {
     namespace = "org.bootpilot.app"
     compileSdk = 36
@@ -35,7 +41,7 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         ndk {
-            abiFilters += "arm64-v8a"
+            abiFilters += abi
         }
     }
 
@@ -84,9 +90,9 @@ flutter {
 }
 
 // --- Rust core -------------------------------------------------------------
-// The core is compiled for arm64-v8a with cargo-ndk and packaged as a JNI
-// library. Requires `rustup target add aarch64-linux-android` and
-// `cargo install cargo-ndk`.
+// The core is compiled for the chosen architecture with cargo-ndk and
+// packaged as a JNI library. Requires `cargo install cargo-ndk` and the
+// matching Rust target, e.g. `rustup target add aarch64-linux-android`.
 
 val coreDir: File = rootProject.file("../../core")
 val rustJniLibsDir: File = layout.buildDirectory.dir("rustJniLibs").get().asFile
@@ -96,11 +102,12 @@ val cargoHomeBin = File(System.getProperty("user.home"), ".cargo/bin")
 val cargoBuildCore =
     tasks.register<Exec>("cargoBuildCore") {
         group = "build"
-        description = "Builds the Rust core for arm64-v8a."
+        description = "Builds the Rust core for $abi."
         workingDir = coreDir
 
         inputs.dir(File(coreDir, "crates")).withPropertyName("crates")
         inputs.files(File(coreDir, "Cargo.toml"), File(coreDir, "Cargo.lock"), File(coreDir, ".cargo/config.toml"))
+        inputs.property("abi", abi)
         outputs.dir(rustJniLibsDir)
 
         // Gradle is often started without the user's shell profile, so look
@@ -112,7 +119,7 @@ val cargoBuildCore =
         }
         commandLine(
             cargo, "ndk",
-            "--target", "arm64-v8a",
+            "--target", abi,
             "--platform", "26",
             "--output-dir", rustJniLibsDir.absolutePath,
             "build", "--release", "--locked", "--package", "bootpilot_api",

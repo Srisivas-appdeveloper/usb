@@ -57,3 +57,7 @@ jobs:
         with:
           name: app-release
           path: app/build/app/outputs/flutter-apk/app-release.apk
+
+  virtual-usb:
+    name: Virtual USB
+    uses: ./.github/workflows/virtual-usb.yml
