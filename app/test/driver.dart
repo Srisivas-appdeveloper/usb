@@ -14,7 +14,10 @@ Future<void> _openToken(WidgetTester tester, String key) async {
 /// Taps the image token and picks the file the fake platform offers.
 Future<void> chooseImage(WidgetTester tester) async {
   await _openToken(tester, 'token-image');
-  await tester.tap(find.widgetWithIcon(FilledButton, Icons.folder_open));
+  final choose = find.widgetWithIcon(OutlinedButton, Icons.folder_open);
+  await tester.ensureVisible(choose);
+  await tester.pumpAndSettle();
+  await tester.tap(choose);
   await tester.pumpAndSettle();
 }
 

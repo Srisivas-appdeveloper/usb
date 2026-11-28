@@ -85,6 +85,84 @@ const prompt = ConfirmPrompt(
   resumeFromBytes: 0,
 );
 
+/// A catalog entry as the core describes it.
+CatalogItem catalogItem({
+  String id = 'ubuntu-desktop',
+  String name = 'Ubuntu Desktop',
+  String version = '26.04.1 LTS',
+  CatalogKind kind = CatalogKind.linux,
+  String? fileName = 'ubuntu-26.04.1-desktop-amd64.iso',
+  int? sizeBytes = 6482409472,
+  String? capturePage,
+  bool allowsRaw = true,
+  bool allowsMultiboot = true,
+  DownloadedFile? downloaded,
+  int? partialBytes,
+}) => CatalogItem(
+  id: id,
+  name: name,
+  version: version,
+  kind: kind,
+  summary: 'A general-purpose desktop.',
+  fileName: fileName,
+  sizeBytes: sizeBytes,
+  capturePage: capturePage,
+  allowsRaw: allowsRaw,
+  allowsMultiboot: allowsMultiboot,
+  license: 'Mostly free software',
+  homepage: 'https://example.invalid/',
+  downloaded: downloaded,
+  partialBytes: partialBytes,
+);
+
+const windowsLink =
+    'https://software.download.prss.microsoft.com/dbazure/Win11_26H2_English_x64.iso?t=token';
+
+CatalogItem windowsItem({DownloadedFile? downloaded}) => catalogItem(
+  id: 'windows-11',
+  name: 'Windows 11',
+  version: '26H2',
+  kind: CatalogKind.windows,
+  fileName: null,
+  sizeBytes: null,
+  capturePage: 'https://www.microsoft.com/software-download/windows11',
+  allowsRaw: false,
+  downloaded: downloaded,
+);
+
+const ubuntuFile = DownloadedFile(
+  name: 'ubuntu-26.04.1-desktop-amd64.iso',
+  uri: 'file:///downloads/ubuntu-26.04.1-desktop-amd64.iso',
+  bytes: 6482409472,
+);
+
+const ventoyFile = DownloadedFile(
+  name: 'ventoy-1.1.18-linux.tar.gz',
+  uri: 'file:///downloads/ventoy-1.1.18-linux.tar.gz',
+  bytes: 20320548,
+);
+
+DownloadEvent downloadEvent(
+  DownloadState state, {
+  String id = 'ubuntu-26.04.1-desktop-amd64.iso',
+  int bytesDone = 0,
+  int bytesTotal = 6482409472,
+  String? message,
+  ApiError? error,
+  DownloadedFile? file,
+}) => DownloadEvent(
+  downloadId: id,
+  state: state,
+  progress: bytesTotal == 0 ? 0 : bytesDone / bytesTotal,
+  bytesDone: bytesDone,
+  bytesTotal: bytesTotal,
+  speedBps: 12000000,
+  etaS: 300,
+  message: message,
+  error: error,
+  file: file,
+);
+
 class FakePlatform implements PlatformBridge {
   bool hostSupported = true;
   bool grantUsb = true;
@@ -132,6 +210,27 @@ class FakePlatform implements PlatformBridge {
   Future<bool> requestNotifications() async => true;
 
   @override
+  Future<String> downloadsDir() async => '/downloads';
+
+  /// Set to make Android refuse to keep a download alive.
+  PlatformFailure? keeperFailure;
+
+  @override
+  Future<void> startDownloadKeeper(int bytes) async {
+    if (keeperFailure != null) throw keeperFailure!;
+    calls.add('startDownloadKeeper $bytes');
+  }
+
+  /// The link the download page hands out; null as if the user backed out.
+  String? capturedLink = windowsLink;
+
+  @override
+  Future<String?> captureLink(String page) async {
+    calls.add('captureLink $page');
+    return capturedLink;
+  }
+
+  @override
   Stream<void> usbChanges() => const Stream.empty();
 }
 
@@ -145,6 +244,79 @@ class FakeCore implements CoreApi {
 
   final events = StreamController<JobEvent>.broadcast();
   final calls = <String>[];
+
+  List<CatalogItem> catalogItems = [catalogItem(), windowsItem()];
+  DownloadedFile? ventoyOnPhone;
+  DownloadEvent? latestDownloadEvent;
+
+  /// Why the core refuses to start a download, if it should.
+  ApiError? downloadRefusal;
+  final downloads = StreamController<DownloadEvent>.broadcast();
+
+  @override
+  Future<List<CatalogItem>> catalog() async => catalogItems;
+
+  @override
+  Future<String> startCatalogDownload(
+    String entryId, {
+    String? capturedLink,
+  }) async {
+    if (downloadRefusal != null) throw downloadRefusal!;
+    calls.add(
+      'startCatalogDownload $entryId'
+      '${capturedLink == null ? '' : ' $capturedLink'}',
+    );
+    return entryId == 'windows-11'
+        ? 'Win11_26H2_English_x64.iso'
+        : 'ubuntu-26.04.1-desktop-amd64.iso';
+  }
+
+  @override
+  Future<String> startVentoyDownload() async {
+    calls.add('startVentoyDownload');
+    return 'ventoy-1.1.18-linux.tar.gz';
+  }
+
+  @override
+  Future<DownloadedFile?> downloadedVentoy() async => ventoyOnPhone;
+
+  @override
+  Stream<DownloadEvent> downloadEvents(String downloadId) {
+    final controller = StreamController<DownloadEvent>();
+    if (latestDownloadEvent != null) controller.add(latestDownloadEvent!);
+    final forwarding = downloads.stream.listen(controller.add);
+    controller.onCancel = forwarding.cancel;
+    return controller.stream;
+  }
+
+  @override
+  Future<void> cancelDownload(String downloadId) async =>
+      calls.add('cancelDownload $downloadId');
+
+  @override
+  Future<DownloadEvent?> latestDownload() async => latestDownloadEvent;
+
+  @override
+  Future<void> deleteDownload(String fileName) async {
+    calls.add('deleteDownload $fileName');
+    catalogItems = [
+      for (final item in catalogItems)
+        if (item.downloaded?.name == fileName || item.fileName == fileName)
+          catalogItem(
+            id: item.id,
+            name: item.name,
+            version: item.version,
+            kind: item.kind,
+            fileName: item.fileName,
+            sizeBytes: item.sizeBytes,
+            capturePage: item.capturePage,
+            allowsRaw: item.allowsRaw,
+            allowsMultiboot: item.allowsMultiboot,
+          )
+        else
+          item,
+    ];
+  }
 
   @override
   Future<DeviceReport> probeUsb(int usbFd) async => nextReport;

@@ -69,6 +69,19 @@ class FlashController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Makes a downloaded file the image of the plan.
+  void useImage(PickedImage value) {
+    failure = null;
+    image = value;
+    notifyListeners();
+  }
+
+  /// Makes a downloaded Ventoy release the one to set drives up with.
+  void useVentoyArchive(PickedImage value) {
+    ventoyArchive = value;
+    notifyListeners();
+  }
+
   void setMode(PlanMode value) {
     mode = value;
     notifyListeners();

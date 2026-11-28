@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """Puts an image on the VM's virtual USB drive through BootPilot's real UI.
 
-    flash_test.py IMAGE.iso                      raw flash
-    flash_test.py IMAGE.iso --ventoy ARCHIVE     set up a multiboot drive
+    flash_test.py IMAGE.iso                    raw flash of a local file
+    flash_test.py IMAGE.iso --multiboot        set up a multiboot drive
+    flash_test.py IMAGE --catalog "TITLE"      download from the catalog,
+                                               then raw flash
 
 The script plays the user: it picks the image in the system file picker,
 chooses the drive, grants USB access, types the confirmation digits and
-waits for the result. With --ventoy it first changes the kind of drive to
-"a multiboot drive" and hands the app the Ventoy release archive. It then
+waits for the result. With --multiboot it first changes the kind of drive
+to "a multiboot drive" and has the app download the Ventoy release it
+needs. With --catalog the image is not pushed to the guest: the app
+downloads the catalog entry called TITLE itself, over the guest's network,
+and IMAGE is the host's own copy of that file to compare against. It then
 checks that the SHA-256 the app reports after its read-back equals the
 SHA-256 of the image on the host.
 
@@ -122,6 +127,32 @@ def tap_when_shown(pattern: str, what: str, timeout: int = 60) -> None:
     tap(wait_for(pattern, what, timeout))
 
 
+def screen_height() -> int:
+    size = re.search(r"(\d+)x(\d+)", adb("shell", "wm", "size"))
+    if size is None:
+        raise TestFailure("The guest did not report its screen size")
+    return int(size.group(2))
+
+
+def tap_scrolling(pattern: str, what: str, attempts: int = 20) -> None:
+    """Taps a node that may be further down the page, scrolling to it."""
+    height = screen_height()
+    for _ in range(attempts):
+        node = find(dump(), pattern)
+        if node is not None:
+            _, top, _, bottom = map(int, re.findall(r"\d+", node.get("bounds", "")))
+            if height * 0.12 < (top + bottom) / 2 < height * 0.88:
+                tap(node)
+                return
+        adb(
+            "shell", "input", "swipe",
+            "300", str(int(height * 0.7)), "300", str(int(height * 0.4)), "300",
+        )
+        time.sleep(1)
+    snapshot(f"not_found_{re.sub(r'[^a-z0-9]+', '_', what.lower())}")
+    raise TestFailure(f"Could not scroll to {what}")
+
+
 def push_to_downloads(local: Path, name: str) -> None:
     """Copies a file into the guest and makes the file picker see it."""
     adb("push", str(local), f"/sdcard/Download/{name}", timeout=600)
@@ -161,11 +192,34 @@ def choose_multiboot() -> None:
     wait_for(r"Kind of drive: a multiboot drive", "the multiboot sentence")
 
 
-def choose_ventoy_archive(name: str) -> None:
-    tap_when_shown(r"Choose the Ventoy file", "the Ventoy file prompt")
-    pick_in_file_picker(name)
-    wait_for(rf"Chosen: {re.escape(name)}", "the chosen Ventoy file")
-    snapshot("ventoy_file_chosen")
+def download_ventoy() -> None:
+    """Has the app fetch the Ventoy release over the guest's network."""
+    tap_scrolling(r"Download Ventoy [\d.]+", "the Ventoy download button")
+    wait_for(
+        r"Downloaded and verified\. It is on this phone",
+        "the Ventoy download to finish",
+        timeout=600,
+    )
+    snapshot("ventoy_downloaded")
+
+
+def download_from_catalog(title: str) -> str:
+    """Downloads a catalog entry in the app, makes it the plan's image and
+    returns the file name the app shows for it."""
+    tap_when_shown(r"Image: not chosen", "the image token")
+    tap_when_shown(r"Download an image", "the image sheet")
+    wait_for(r"Catalog", "the catalog")
+    snapshot("catalog")
+    tap_scrolling(rf"^\n?Download {re.escape(title)}$", f"the download button of {title}")
+    wait_for(
+        rf"{re.escape(title)} is downloaded and verified",
+        "the download to finish",
+        timeout=600,
+    )
+    snapshot("downloaded")
+    tap_scrolling(rf"^\n?Use {re.escape(title)}$", f"the use button of {title}")
+    chosen = wait_for(r"Image: (?!not chosen)", "the downloaded image in the sentence")
+    return re.search(r"Image: (\S+)", label(chosen)).group(1)
 
 
 def choose_drive() -> None:
@@ -231,7 +285,8 @@ def wait_for_result(timeout: int) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("image", type=Path)
-    parser.add_argument("--ventoy", type=Path, help="Ventoy release archive: set up a multiboot drive")
+    parser.add_argument("--multiboot", action="store_true", help="set up a multiboot drive")
+    parser.add_argument("--catalog", metavar="TITLE", help="download this catalog entry in the app")
     arguments = parser.parse_args()
 
     image = arguments.image
@@ -240,9 +295,8 @@ def main() -> int:
     expected_sha256 = hashlib.sha256(image.read_bytes()).hexdigest()
     print(f"Image: {image} ({image.stat().st_size} bytes), sha256 {expected_sha256}")
 
-    push_to_downloads(image, GUEST_IMAGE_NAME)
-    if arguments.ventoy:
-        push_to_downloads(arguments.ventoy, arguments.ventoy.name)
+    if not arguments.catalog:
+        push_to_downloads(image, GUEST_IMAGE_NAME)
     # The notification prompt would otherwise appear over the confirm screen.
     adb("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
     adb("logcat", "-c", check=False)
@@ -251,12 +305,15 @@ def main() -> int:
     try:
         wait_for(r"Image: not chosen", "the home screen", timeout=90)
         snapshot("home")
-        if arguments.ventoy:
+        if arguments.multiboot:
             choose_multiboot()
-        choose_image()
+        if arguments.catalog:
+            print(f"Downloaded in the app: {download_from_catalog(arguments.catalog)}")
+        else:
+            choose_image()
         choose_drive()
-        if arguments.ventoy:
-            choose_ventoy_archive(arguments.ventoy.name)
+        if arguments.multiboot:
+            download_ventoy()
         confirm_wipe(int(expected_capacity) if expected_capacity else None)
         result = wait_for_result(timeout=900)
 

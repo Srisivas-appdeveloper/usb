@@ -3,6 +3,11 @@
         android:name="android.hardware.usb.host"
         android:required="true" />
 
+    <!-- Downloading images and Ventoy. Nothing else uses the network. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -12,7 +17,8 @@
         android:label="BootPilot"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
-        android:allowBackup="false">
+        android:allowBackup="false"
+        android:usesCleartextTraffic="false">
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -40,6 +46,28 @@
             android:name=".FlashService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <!-- Keeps a download alive on Android 14 and later, as a
+             user-initiated data transfer job. -->
+        <service
+            android:name=".DownloadJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Keeps a download alive before Android 14. USB flashing never
+             runs here; it has its own service above. -->
+        <service
+            android:name=".DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Shows Microsoft's download page to capture the link to the
+             Windows image it hands out. -->
+        <activity
+            android:name=".IsoLinkCaptureActivity"
+            android:exported="false"
+            android:label="Windows 11 from Microsoft"
+            android:theme="@style/NormalTheme" />
 
         <!-- Used by the Flutter tool to generate GeneratedPluginRegistrant.java. -->
         <meta-data

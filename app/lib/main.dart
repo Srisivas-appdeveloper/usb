@@ -18,7 +18,10 @@ Future<void> main() async {
   final platform = MethodChannelPlatformBridge();
   try {
     await RustLib.init();
-    await bridge.initCore(stateDir: await platform.stateDir());
+    await bridge.initCore(
+      stateDir: await platform.stateDir(),
+      downloadsDir: await platform.downloadsDir(),
+    );
   } catch (error) {
     runApp(_StartupFailedApp(failure: AppFailure.from(error)));
     return;

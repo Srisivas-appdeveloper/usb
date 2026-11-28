@@ -10,6 +10,8 @@ publish.workspace = true
 crate-type = ["lib", "cdylib"]
 
 [dependencies]
+bootpilot_catalog.workspace = true
+bootpilot_download.workspace = true
 bootpilot_jobs.workspace = true
 bootpilot_usbio.workspace = true
 bootpilot_ventoy.workspace = true

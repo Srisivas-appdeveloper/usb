@@ -24,6 +24,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException dco_decode_AnyhowException(dynamic raw);
 
   @protected
+  RustStreamSink<DownloadEvent> dco_decode_StreamSink_download_event_Sse(
+    dynamic raw,
+  );
+
+  @protected
   RustStreamSink<JobEvent> dco_decode_StreamSink_job_event_Sse(dynamic raw);
 
   @protected
@@ -42,6 +47,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ConfirmPrompt dco_decode_box_autoadd_confirm_prompt(dynamic raw);
 
   @protected
+  DownloadEvent dco_decode_box_autoadd_download_event(dynamic raw);
+
+  @protected
+  DownloadedFile dco_decode_box_autoadd_downloaded_file(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_i_32(dynamic raw);
 
   @protected
@@ -57,10 +68,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Library dco_decode_box_autoadd_library(dynamic raw);
 
   @protected
+  CatalogItem dco_decode_catalog_item(dynamic raw);
+
+  @protected
+  CatalogKind dco_decode_catalog_kind(dynamic raw);
+
+  @protected
   ConfirmPrompt dco_decode_confirm_prompt(dynamic raw);
 
   @protected
   DeviceReport dco_decode_device_report(dynamic raw);
+
+  @protected
+  DownloadEvent dco_decode_download_event(dynamic raw);
+
+  @protected
+  DownloadState dco_decode_download_state(dynamic raw);
+
+  @protected
+  DownloadedFile dco_decode_downloaded_file(dynamic raw);
 
   @protected
   double dco_decode_f_64(dynamic raw);
@@ -90,6 +116,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<CatalogItem> dco_decode_list_catalog_item(dynamic raw);
+
+  @protected
   List<LibraryItem> dco_decode_list_library_item(dynamic raw);
 
   @protected
@@ -103,6 +132,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConfirmPrompt? dco_decode_opt_box_autoadd_confirm_prompt(dynamic raw);
+
+  @protected
+  DownloadEvent? dco_decode_opt_box_autoadd_download_event(dynamic raw);
+
+  @protected
+  DownloadedFile? dco_decode_opt_box_autoadd_downloaded_file(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
@@ -135,6 +170,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
 
   @protected
+  RustStreamSink<DownloadEvent> sse_decode_StreamSink_download_event_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<JobEvent> sse_decode_StreamSink_job_event_Sse(
     SseDeserializer deserializer,
   );
@@ -157,6 +197,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  DownloadEvent sse_decode_box_autoadd_download_event(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DownloadedFile sse_decode_box_autoadd_downloaded_file(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int sse_decode_box_autoadd_i_32(SseDeserializer deserializer);
 
   @protected
@@ -174,10 +224,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Library sse_decode_box_autoadd_library(SseDeserializer deserializer);
 
   @protected
+  CatalogItem sse_decode_catalog_item(SseDeserializer deserializer);
+
+  @protected
+  CatalogKind sse_decode_catalog_kind(SseDeserializer deserializer);
+
+  @protected
   ConfirmPrompt sse_decode_confirm_prompt(SseDeserializer deserializer);
 
   @protected
   DeviceReport sse_decode_device_report(SseDeserializer deserializer);
+
+  @protected
+  DownloadEvent sse_decode_download_event(SseDeserializer deserializer);
+
+  @protected
+  DownloadState sse_decode_download_state(SseDeserializer deserializer);
+
+  @protected
+  DownloadedFile sse_decode_downloaded_file(SseDeserializer deserializer);
 
   @protected
   double sse_decode_f_64(SseDeserializer deserializer);
@@ -207,6 +272,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<CatalogItem> sse_decode_list_catalog_item(SseDeserializer deserializer);
+
+  @protected
   List<LibraryItem> sse_decode_list_library_item(SseDeserializer deserializer);
 
   @protected
@@ -220,6 +288,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConfirmPrompt? sse_decode_opt_box_autoadd_confirm_prompt(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DownloadEvent? sse_decode_opt_box_autoadd_download_event(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DownloadedFile? sse_decode_opt_box_autoadd_downloaded_file(
     SseDeserializer deserializer,
   );
 
@@ -259,6 +337,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_download_event_Sse(
+    RustStreamSink<DownloadEvent> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_job_event_Sse(
     RustStreamSink<JobEvent> self,
     SseSerializer serializer,
@@ -282,6 +366,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_confirm_prompt(
     ConfirmPrompt self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_download_event(
+    DownloadEvent self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_downloaded_file(
+    DownloadedFile self,
     SseSerializer serializer,
   );
 
@@ -310,10 +406,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_library(Library self, SseSerializer serializer);
 
   @protected
+  void sse_encode_catalog_item(CatalogItem self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_catalog_kind(CatalogKind self, SseSerializer serializer);
+
+  @protected
   void sse_encode_confirm_prompt(ConfirmPrompt self, SseSerializer serializer);
 
   @protected
   void sse_encode_device_report(DeviceReport self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_download_event(DownloadEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_download_state(DownloadState self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_downloaded_file(
+    DownloadedFile self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
@@ -346,6 +460,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_catalog_item(
+    List<CatalogItem> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_library_item(
     List<LibraryItem> self,
     SseSerializer serializer,
@@ -369,6 +489,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_confirm_prompt(
     ConfirmPrompt? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_download_event(
+    DownloadEvent? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_downloaded_file(
+    DownloadedFile? self,
     SseSerializer serializer,
   );
 

@@ -15,6 +15,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 /**
  * The `bootpilot/platform` method channel: everything the app needs from
@@ -27,6 +28,7 @@ class PlatformChannel(private val activity: Activity, messenger: BinaryMessenger
     private val usb = UsbHostManager.get(activity)
 
     private var pendingImagePick: MethodChannel.Result? = null
+    private var pendingLinkCapture: MethodChannel.Result? = null
     private var pendingNotificationRequest: MethodChannel.Result? = null
     private var usbReceiver: BroadcastReceiver? = null
 
@@ -45,6 +47,10 @@ class PlatformChannel(private val activity: Activity, messenger: BinaryMessenger
         try {
             when (call.method) {
                 "stateDir" -> result.success(activity.noBackupFilesDir.absolutePath)
+                // Downloads are large and can be fetched again: they live
+                // where Android's backup never looks.
+                "downloadsDir" ->
+                    result.success(File(activity.noBackupFilesDir, "downloads").absolutePath)
                 "usbHostSupported" -> result.success(usb.hostSupported)
                 "listUsb" -> result.success(usb.listDevices())
                 "requestUsb" ->
@@ -62,6 +68,11 @@ class PlatformChannel(private val activity: Activity, messenger: BinaryMessenger
                     FlashService.start(activity, call.deviceId())
                     result.success(null)
                 }
+                "startDownloadKeeper" -> {
+                    DownloadKeeper.start(activity, call.argument<Number>("bytes")?.toLong() ?: 0L)
+                    result.success(null)
+                }
+                "captureLink" -> captureLink(call.argument<String>("page"), result)
                 "requestNotifications" -> requestNotifications(result)
                 else -> result.notImplemented()
             }
@@ -99,6 +110,14 @@ class PlatformChannel(private val activity: Activity, messenger: BinaryMessenger
     }
 
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode == REQUEST_CAPTURE_LINK) {
+            val link =
+                data?.getStringExtra(IsoLinkCaptureActivity.EXTRA_LINK)
+                    .takeIf { resultCode == Activity.RESULT_OK }
+            pendingLinkCapture?.success(link)
+            pendingLinkCapture = null
+            return true
+        }
         if (requestCode != REQUEST_PICK_IMAGE) return false
         val result = pendingImagePick ?: return true
         pendingImagePick = null
@@ -153,6 +172,32 @@ class PlatformChannel(private val activity: Activity, messenger: BinaryMessenger
             "The image file could not be opened: ${cause.message}",
             "Choose the image again. It must be stored on this phone.",
         )
+
+    // --- Download link capture ---------------------------------------------
+
+    /**
+     * Opens the publisher's download page and completes with the link to
+     * the image file it hands out, or with null if the user backed out.
+     */
+    private fun captureLink(page: String?, result: MethodChannel.Result) {
+        if (pendingLinkCapture != null) {
+            result.error("CAPTURE_BUSY", "The download page is already open.", "Finish there first.")
+            return
+        }
+        if (page == null || !IsoLinkCaptureActivity.isPublisherPage(Uri.parse(page))) {
+            result.error(
+                "CAPTURE_PAGE_REFUSED",
+                "Only the publisher's own download page can be opened.",
+                "Update or reinstall BootPilot.",
+            )
+            return
+        }
+        pendingLinkCapture = result
+        val intent =
+            Intent(activity, IsoLinkCaptureActivity::class.java)
+                .putExtra(IsoLinkCaptureActivity.EXTRA_PAGE, page)
+        activity.startActivityForResult(intent, REQUEST_CAPTURE_LINK)
+    }
 
     // --- Notifications -----------------------------------------------------
 
@@ -220,5 +265,6 @@ class PlatformChannel(private val activity: Activity, messenger: BinaryMessenger
     private companion object {
         const val REQUEST_PICK_IMAGE = 4101
         const val REQUEST_NOTIFICATIONS = 4102
+        const val REQUEST_CAPTURE_LINK = 4103
     }
 }

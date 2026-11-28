@@ -6,12 +6,18 @@
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `from_device`, `manager`, `new`, `open_image`, `open_usb`, `signed`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `downloads`, `event`, `from_device`, `manager`, `new`, `open_image`, `open_usb`, `signed`, `start`, `storage`, `stored`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Downloads`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 /// Sets the directory holding the resumable job record. Call once at start.
-Future<void> initCore({required String stateDir}) =>
-    RustLib.instance.api.crateApiInitCore(stateDir: stateDir);
+Future<void> initCore({
+  required String stateDir,
+  required String downloadsDir,
+}) => RustLib.instance.api.crateApiInitCore(
+  stateDir: stateDir,
+  downloadsDir: downloadsDir,
+);
 
 /// Identifies the drive behind `usb_fd` and checks it against the safety
 /// rules. Does not write to the drive.
@@ -91,6 +97,46 @@ Future<InterruptedJob?> interruptedJob() =>
 Future<void> discardInterruptedJob() =>
     RustLib.instance.api.crateApiDiscardInterruptedJob();
 
+/// The catalog of downloadable images, with what is on the phone already.
+Future<List<CatalogItem>> catalog() => RustLib.instance.api.crateApiCatalog();
+
+/// Starts downloading a catalog entry and returns the download's id. An
+/// entry with a capture page needs the link captured there; the core
+/// checks that it points to the publisher's own download server.
+Future<String> startCatalogDownload({
+  required String entryId,
+  String? capturedLink,
+}) => RustLib.instance.api.crateApiStartCatalogDownload(
+  entryId: entryId,
+  capturedLink: capturedLink,
+);
+
+/// Starts downloading the pinned Ventoy release and returns the
+/// download's id.
+Future<String> startVentoyDownload() =>
+    RustLib.instance.api.crateApiStartVentoyDownload();
+
+/// The pinned Ventoy release, if it has been downloaded.
+Future<DownloadedFile?> downloadedVentoy() =>
+    RustLib.instance.api.crateApiDownloadedVentoy();
+
+/// Streams the download's events, starting with its latest one.
+Stream<DownloadEvent> downloadEvents({required String downloadId}) =>
+    RustLib.instance.api.crateApiDownloadEvents(downloadId: downloadId);
+
+/// Stops a download and deletes what it fetched.
+Future<void> cancelDownload({required String downloadId}) =>
+    RustLib.instance.api.crateApiCancelDownload(downloadId: downloadId);
+
+/// The latest event of the most recent download, for a UI that was
+/// restarted while the core kept downloading.
+Future<DownloadEvent?> latestDownload() =>
+    RustLib.instance.api.crateApiLatestDownload();
+
+/// Deletes a downloaded file, or the unfinished download of that name.
+Future<void> deleteDownload({required String fileName}) =>
+    RustLib.instance.api.crateApiDeleteDownload(fileName: fileName);
+
 /// A typed failure with a hint the UI shows as-is.
 class ApiError implements FrbException {
   final String code;
@@ -121,6 +167,91 @@ class ApiError implements FrbException {
           recoverable == other.recoverable &&
           hint == other.hint;
 }
+
+/// One image the app can download.
+class CatalogItem {
+  final String id;
+  final String name;
+  final String version;
+  final CatalogKind kind;
+  final String summary;
+
+  /// The name the download is kept under. `None` when it is only known
+  /// from the captured link.
+  final String? fileName;
+
+  /// `None` when the size depends on the language chosen at the source.
+  final PlatformInt64? sizeBytes;
+
+  /// Set when the download link has to be captured on this page first.
+  final String? capturePage;
+  final bool allowsRaw;
+  final bool allowsMultiboot;
+  final String license;
+  final String homepage;
+
+  /// The file, if it has been downloaded already.
+  final DownloadedFile? downloaded;
+
+  /// How much of an unfinished download is on the phone.
+  final PlatformInt64? partialBytes;
+
+  const CatalogItem({
+    required this.id,
+    required this.name,
+    required this.version,
+    required this.kind,
+    required this.summary,
+    this.fileName,
+    this.sizeBytes,
+    this.capturePage,
+    required this.allowsRaw,
+    required this.allowsMultiboot,
+    required this.license,
+    required this.homepage,
+    this.downloaded,
+    this.partialBytes,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      version.hashCode ^
+      kind.hashCode ^
+      summary.hashCode ^
+      fileName.hashCode ^
+      sizeBytes.hashCode ^
+      capturePage.hashCode ^
+      allowsRaw.hashCode ^
+      allowsMultiboot.hashCode ^
+      license.hashCode ^
+      homepage.hashCode ^
+      downloaded.hashCode ^
+      partialBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CatalogItem &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          version == other.version &&
+          kind == other.kind &&
+          summary == other.summary &&
+          fileName == other.fileName &&
+          sizeBytes == other.sizeBytes &&
+          capturePage == other.capturePage &&
+          allowsRaw == other.allowsRaw &&
+          allowsMultiboot == other.allowsMultiboot &&
+          license == other.license &&
+          homepage == other.homepage &&
+          downloaded == other.downloaded &&
+          partialBytes == other.partialBytes;
+}
+
+enum CatalogKind { linux, rescue, windows }
 
 /// The contents of the confirm-wipe screen.
 class ConfirmPrompt {
@@ -244,6 +375,96 @@ class DeviceReport {
           multiboot == other.multiboot &&
           libraryProblem == other.libraryProblem &&
           multibootUnsupported == other.multibootUnsupported;
+}
+
+class DownloadEvent {
+  final String downloadId;
+  final DownloadState state;
+
+  /// Progress of the current state, from 0.0 to 1.0.
+  final double progress;
+  final PlatformInt64 bytesDone;
+
+  /// Zero while the size is not known.
+  final PlatformInt64 bytesTotal;
+  final PlatformInt64 speedBps;
+  final PlatformInt64? etaS;
+  final String? message;
+  final ApiError? error;
+
+  /// The verified file, once the download is done.
+  final DownloadedFile? file;
+
+  const DownloadEvent({
+    required this.downloadId,
+    required this.state,
+    required this.progress,
+    required this.bytesDone,
+    required this.bytesTotal,
+    required this.speedBps,
+    this.etaS,
+    this.message,
+    this.error,
+    this.file,
+  });
+
+  @override
+  int get hashCode =>
+      downloadId.hashCode ^
+      state.hashCode ^
+      progress.hashCode ^
+      bytesDone.hashCode ^
+      bytesTotal.hashCode ^
+      speedBps.hashCode ^
+      etaS.hashCode ^
+      message.hashCode ^
+      error.hashCode ^
+      file.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DownloadEvent &&
+          runtimeType == other.runtimeType &&
+          downloadId == other.downloadId &&
+          state == other.state &&
+          progress == other.progress &&
+          bytesDone == other.bytesDone &&
+          bytesTotal == other.bytesTotal &&
+          speedBps == other.speedBps &&
+          etaS == other.etaS &&
+          message == other.message &&
+          error == other.error &&
+          file == other.file;
+}
+
+enum DownloadState { starting, downloading, verifying, done, failed, cancelled }
+
+/// A verified file in the phone's downloads folder.
+class DownloadedFile {
+  final String name;
+
+  /// Where the file is, as a `file://` address the platform can open.
+  final String uri;
+  final PlatformInt64 bytes;
+
+  const DownloadedFile({
+    required this.name,
+    required this.uri,
+    required this.bytes,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ uri.hashCode ^ bytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DownloadedFile &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          uri == other.uri &&
+          bytes == other.bytes;
 }
 
 enum FlashState {

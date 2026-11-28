@@ -11,8 +11,9 @@ name: Virtual USB drive tests
 #   judge every result.
 # * "Android VM" installs the app in an Android virtual machine with a
 #   virtual USB pen drive attached, drives the app's real UI, and then
-#   checks and boots the drive it produced. It runs once for a raw flash
-#   and once for a multiboot drive.
+#   checks and boots the drive it produced. It runs for a raw flash of a
+#   local file, for a multiboot drive (the app downloads Ventoy itself),
+#   and for an image the app downloads from its catalog and then flashes.
 #
 # The Android VM setup follows EtchDroid's end-to-end tests and uses their
 # qemu-kvm-action.
@@ -141,7 +142,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [raw, multiboot]
+        mode: [raw, multiboot, catalog]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
@@ -178,13 +179,24 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build the test image
+        if: matrix.mode != 'catalog'
         run: tools/virtual-usb/make-test-iso.sh test.iso 96 "$BOOT_MARKER"
 
-      - name: Download the pinned Ventoy release
-        if: matrix.mode == 'multiboot'
+      # The host's own copy of the catalog entry the app will download, to
+      # compare the drive against. Its address and hash come from the
+      # catalog itself.
+      - name: Fetch the catalog entry on the host
+        if: matrix.mode == 'catalog'
         run: |
-          curl -fL --retry 3 -o ventoy-1.1.18-linux.tar.gz "$VENTOY_URL"
-          echo "$VENTOY_SHA256  ventoy-1.1.18-linux.tar.gz" | sha256sum --check
+          python3 - <<'PY'
+          import hashlib, json, urllib.request
+          entry = next(e for e in json.load(open("data/catalog.json"))["entries"]
+                       if e["id"] == "netboot-xyz")
+          data = urllib.request.urlopen(entry["source"]["urls"][0]).read()
+          assert hashlib.sha256(data).hexdigest() == entry["sha256"][0], "catalog hash"
+          open("test.iso", "wb").write(data)
+          open("catalog-title.txt", "w").write(f'{entry["name"]} {entry["version"]}')
+          PY
 
       - name: Run the app in the Android VM
         uses: etchdroid/qemu-kvm-action@v2
@@ -202,17 +214,20 @@ jobs:
           run: |
             tools/virtual-usb/wait-for-guest.sh
             adb -s localhost:5556 install -r apk/app-release.apk
-            if [ "${{ matrix.mode }}" = multiboot ]; then
-              OUT_DIR=vm-outputs python3 tools/virtual-usb/flash_test.py test.iso \
-                --ventoy ventoy-1.1.18-linux.tar.gz
-            else
-              OUT_DIR=vm-outputs python3 tools/virtual-usb/flash_test.py test.iso
-            fi
+            case "${{ matrix.mode }}" in
+              multiboot)
+                OUT_DIR=vm-outputs python3 tools/virtual-usb/flash_test.py test.iso --multiboot ;;
+              catalog)
+                OUT_DIR=vm-outputs python3 tools/virtual-usb/flash_test.py test.iso \
+                  --catalog "$(cat catalog-title.txt)" ;;
+              *)
+                OUT_DIR=vm-outputs python3 tools/virtual-usb/flash_test.py test.iso ;;
+            esac
 
       # QEMU has stopped, so the drive's image file is final. Nothing from
       # here on goes through the app.
       - name: Compare the raw-flashed drive with the image, byte for byte
-        if: matrix.mode == 'raw'
+        if: matrix.mode != 'multiboot'
         run: |
           size=$(stat -c %s test.iso)
           expected=$(sha256sum test.iso | cut -d' ' -f1)
