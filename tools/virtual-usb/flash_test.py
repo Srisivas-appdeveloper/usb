@@ -211,11 +211,10 @@ def download_from_catalog(title: str) -> str:
     wait_for(r"Catalog", "the catalog")
     snapshot("catalog")
     tap_scrolling(rf"^\n?Download {re.escape(title)}$", f"the download button of {title}")
-    wait_for(
-        rf"{re.escape(title)} is downloaded and verified",
-        "the download to finish",
-        timeout=600,
-    )
+    # The entry's own button turns into "Use" once the file is verified.
+    # The notice at the top of the page says so too, but it is scrolled
+    # out of view by now.
+    wait_for(rf"^\n?Use {re.escape(title)}$", "the download to finish", timeout=600)
     snapshot("downloaded")
     tap_scrolling(rf"^\n?Use {re.escape(title)}$", f"the use button of {title}")
     chosen = wait_for(r"Image: (?!not chosen)", "the downloaded image in the sentence")

@@ -140,8 +140,12 @@ class HomeScreen extends StatelessWidget {
                                 'drive.',
                     ),
                   ],
+                  // A download in progress, or one that failed, is shown
+                  // here too; a finished one is found in the catalog.
                   if (downloads.downloadId != null &&
-                      !downloads.ventoyActive) ...[
+                      !downloads.ventoyActive &&
+                      (downloads.busy ||
+                          downloads.event?.state == DownloadState.failed)) ...[
                     const SizedBox(height: 16),
                     DownloadStatus(downloads: downloads),
                   ],
