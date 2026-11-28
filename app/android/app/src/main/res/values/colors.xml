@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#00696B</color>
+    <!-- Matches the Flutter theme's surface colour so start-up does not flash. -->
+    <color name="window_background">#F4FBFA</color>
+</resources>

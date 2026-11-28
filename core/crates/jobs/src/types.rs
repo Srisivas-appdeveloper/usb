@@ -1,0 +1,175 @@
+//! Job states, events and typed errors.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobState {
+    Queued,
+    AwaitingConfirm,
+    Writing,
+    VerifyingWrite,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+impl JobState {
+    pub fn is_terminal(self) -> bool {
+        matches!(
+            self,
+            JobState::Done | JobState::Failed | JobState::Cancelled
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ErrorCode {
+    UnsupportedDevice,
+    ImageInvalid,
+    ImageTooLarge,
+    ImageReadFailed,
+    ImageChanged,
+    DeviceChanged,
+    ConfirmMismatch,
+    NotAwaitingConfirm,
+    UsbDetached,
+    UsbWriteFailed,
+    UsbWriteProtected,
+    UsbReadFailed,
+    VerifyFailed,
+    StateIo,
+    Busy,
+    JobNotFound,
+}
+
+impl ErrorCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ErrorCode::UnsupportedDevice => "UNSUPPORTED_DEVICE",
+            ErrorCode::ImageInvalid => "IMAGE_INVALID",
+            ErrorCode::ImageTooLarge => "IMAGE_TOO_LARGE",
+            ErrorCode::ImageReadFailed => "IMAGE_READ_FAILED",
+            ErrorCode::ImageChanged => "IMAGE_CHANGED",
+            ErrorCode::DeviceChanged => "DEVICE_CHANGED",
+            ErrorCode::ConfirmMismatch => "CONFIRM_MISMATCH",
+            ErrorCode::NotAwaitingConfirm => "NOT_AWAITING_CONFIRM",
+            ErrorCode::UsbDetached => "USB_DETACHED",
+            ErrorCode::UsbWriteFailed => "USB_WRITE_FAILED",
+            ErrorCode::UsbWriteProtected => "USB_WRITE_PROTECTED",
+            ErrorCode::UsbReadFailed => "USB_READ_FAILED",
+            ErrorCode::VerifyFailed => "VERIFY_FAILED",
+            ErrorCode::StateIo => "STATE_IO",
+            ErrorCode::Busy => "BUSY",
+            ErrorCode::JobNotFound => "JOB_NOT_FOUND",
+        }
+    }
+
+    /// Whether the same job can continue once the user has followed the
+    /// hint, as opposed to having to start over.
+    pub fn recoverable(self) -> bool {
+        matches!(
+            self,
+            ErrorCode::UsbDetached
+                | ErrorCode::UsbWriteFailed
+                | ErrorCode::UsbReadFailed
+                | ErrorCode::DeviceChanged
+                | ErrorCode::ImageChanged
+                | ErrorCode::ConfirmMismatch
+        )
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            ErrorCode::UnsupportedDevice => {
+                "Use a removable USB flash drive of at most 512 GB with 512-byte sectors."
+            }
+            ErrorCode::ImageInvalid => {
+                "Raw flashing needs a hybrid ISO or disk image, as published by Linux \
+                 distributions. Windows ISOs cannot be written this way."
+            }
+            ErrorCode::ImageTooLarge => "Use a larger USB drive or a smaller image.",
+            ErrorCode::ImageReadFailed => {
+                "Make sure the image file is stored on this phone and still exists, then start again."
+            }
+            ErrorCode::ImageChanged => {
+                "Select the same image file this job started with, or discard the job and start again."
+            }
+            ErrorCode::DeviceChanged => {
+                "Connect the same USB drive this job started on, or discard the job and start again."
+            }
+            ErrorCode::ConfirmMismatch => {
+                "Type the last 4 digits of the drive's capacity in bytes exactly as shown."
+            }
+            ErrorCode::NotAwaitingConfirm => "Wait until the job asks for confirmation.",
+            ErrorCode::UsbDetached => "Reconnect the USB drive, then resume.",
+            ErrorCode::UsbWriteFailed | ErrorCode::UsbReadFailed => {
+                "Unplug the drive, plug it back in, then resume. If it keeps failing, try \
+                 another cable, adapter or drive."
+            }
+            ErrorCode::UsbWriteProtected => {
+                "Turn off the drive's write-protect switch, or use another drive."
+            }
+            ErrorCode::VerifyFailed => {
+                "The drive did not store the data correctly. Flash it again; if verification \
+                 fails again the drive is faulty or reports a false capacity."
+            }
+            ErrorCode::StateIo => "Free up some storage on the phone and try again.",
+            ErrorCode::Busy => "Wait for the current job to finish, or cancel it first.",
+            ErrorCode::JobNotFound => "Start a new flash job.",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobError {
+    pub code: ErrorCode,
+    pub detail: String,
+    pub recoverable: bool,
+    pub hint: String,
+}
+
+impl JobError {
+    pub fn new(code: ErrorCode, detail: impl Into<String>) -> Self {
+        JobError {
+            code,
+            detail: detail.into(),
+            recoverable: code.recoverable(),
+            hint: code.hint().to_string(),
+        }
+    }
+}
+
+/// What the confirm-wipe screen must show. Every string is produced here in
+/// Rust from facts read off the device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfirmPrompt {
+    pub vendor: String,
+    pub product: String,
+    pub capacity_bytes: u64,
+    /// Exact capacity with thousands separators, e.g. `30,752,636,928`.
+    pub capacity_exact: String,
+    /// Rounded capacity, e.g. `30.8 GB`.
+    pub capacity_rounded: String,
+    pub image_name: String,
+    pub image_bytes: u64,
+    pub warnings: Vec<String>,
+    /// Non-zero when resuming: the bytes already known to be on the drive.
+    pub resume_from_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct JobEvent {
+    pub job_id: String,
+    pub state: JobState,
+    /// Progress of the current state, from 0.0 to 1.0.
+    pub progress: f64,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub speed_bps: u64,
+    pub eta_s: Option<u64>,
+    pub message: Option<String>,
+    pub confirm: Option<ConfirmPrompt>,
+    pub error: Option<JobError>,
+}

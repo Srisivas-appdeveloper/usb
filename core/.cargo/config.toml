@@ -1,0 +1,4 @@
+# Android 15+ devices may use 16 KiB memory pages; shared libraries must be
+# aligned for them or the loader rejects the library.
+[target.aarch64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]

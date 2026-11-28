@@ -1,0 +1,17 @@
+[package]
+name = "bootpilot_jobs"
+description = "Flash job state machine: confirm gate, raw write, read-back verify, resume."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bootpilot_usbio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+bootpilot_disk.workspace = true
+tempfile.workspace = true

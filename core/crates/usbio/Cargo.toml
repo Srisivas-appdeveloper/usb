@@ -1,0 +1,13 @@
+[package]
+name = "bootpilot_usbio"
+description = "Block-device access to USB mass storage: SCSI over Bulk-Only Transport."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+nusb = "0.2.9"

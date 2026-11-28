@@ -1,0 +1,7 @@
+# macOS metadata: Finder state, and the "._*" companions written next to
+# every file on exFAT and FAT volumes.
+.DS_Store
+._*
+
+# Rust build output
+/core/target/
