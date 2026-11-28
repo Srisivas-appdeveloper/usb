@@ -27,3 +27,7 @@ String formatRemaining(int seconds) {
   final rest = minutes % 60;
   return rest == 0 ? 'about $hours h left' : 'about $hours h $rest min left';
 }
+
+/// Shows text a device reported about itself, or says that it reported none.
+String reported(String value) =>
+    value.trim().isEmpty ? '(not reported)' : value;

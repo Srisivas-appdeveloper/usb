@@ -3,6 +3,7 @@ import 'package:bootpilot/core/core_api.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'driver.dart';
 import 'fakes.dart';
 
 void main() {
@@ -34,13 +35,6 @@ void main() {
         ),
       );
 
-  Future<void> chooseImageAndCheckDrive(WidgetTester tester) async {
-    await tester.tap(find.text('Browse'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Check drive'));
-    await tester.pumpAndSettle();
-  }
-
   testWidgets('a phone without USB host support says so and cannot continue', (
     tester,
   ) async {
@@ -65,8 +59,8 @@ void main() {
       find.text('This drive identifies itself as a fixed disk.'),
       findsOneWidget,
     );
-    expect(find.text('30,752,636,928 bytes', findRichText: true), findsNothing);
-    expect(find.textContaining('30,752,636,928 bytes'), findsOneWidget);
+    expect(find.text('30,752,636,928 bytes'), findsOneWidget);
+    expect(find.text('Refused'), findsOneWidget);
     expect(primaryButton(tester).onPressed, isNull);
     expect(platform.calls, ['openUsb 1002', 'closeUsb 1002']);
   });
@@ -76,8 +70,7 @@ void main() {
   ) async {
     platform.grantUsb = false;
     await pumpApp(tester);
-    await tester.tap(find.text('Check drive'));
-    await tester.pumpAndSettle();
+    await chooseDrive(tester);
 
     expect(
       find.text('Access to the USB drive was not allowed.'),
@@ -92,13 +85,11 @@ void main() {
       await pumpApp(tester);
       expect(primaryButton(tester).onPressed, isNull);
 
-      await tester.tap(find.text('Browse'));
-      await tester.pumpAndSettle();
+      await chooseImage(tester);
       expect(find.text('ubuntu.iso'), findsOneWidget);
       expect(primaryButton(tester).onPressed, isNull);
 
-      await tester.tap(find.text('Check drive'));
-      await tester.pumpAndSettle();
+      await chooseDrive(tester);
       expect(primaryButton(tester).onPressed, isNotNull);
     },
   );
@@ -200,13 +191,18 @@ void main() {
 
     await tester.tap(find.text('Back to start'));
     await tester.pumpAndSettle();
-    expect(find.text('A flash was interrupted'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(
+        'Resume putting ubuntu.iso on SanDisk Ultra 30.8 GB where it stopped.',
+      ),
+      findsOneWidget,
+    );
     expect(find.textContaining('2.1 GB of 6.2 GB'), findsOneWidget);
 
-    await tester.tap(find.text('Resume flash'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Resume'));
     await pumpBriefly(tester);
     expect(core.calls.last, 'resumeFlash 41 42');
-    expect(find.text('Flashing'), findsOneWidget);
+    expect(find.text('FLASHING'), findsOneWidget);
   });
 
   testWidgets('a job still running when the UI restarts is picked up again', (
@@ -214,7 +210,7 @@ void main() {
   ) async {
     core.latest = jobEvent(FlashState.writing, progress: 0.1);
     await pumpApp(tester);
-    expect(find.text('Flashing'), findsOneWidget);
+    expect(find.text('FLASHING'), findsOneWidget);
 
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();

@@ -9,6 +9,7 @@ import 'platform/platform_bridge.dart';
 import 'state/failure.dart';
 import 'theme.dart';
 import 'widgets/notice.dart';
+import 'widgets/screen_label.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -37,12 +38,26 @@ class _StartupFailedApp extends StatelessWidget {
       title: 'BootPilot',
       theme: buildTheme(Brightness.light),
       darkTheme: buildTheme(Brightness.dark),
-      home: Scaffold(
-        appBar: AppBar(title: const Text('BootPilot could not start')),
-        body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Notice.failure(failure),
+      debugShowCheckedModeBanner: false,
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const ScreenLabel('BootPilot'),
+                  const SizedBox(height: 20),
+                  Text(
+                    'BootPilot could not start',
+                    style: Theme.of(context).textTheme.headlineLarge,
+                  ),
+                  const SizedBox(height: 24),
+                  Notice.failure(failure),
+                ],
+              ),
+            ),
           ),
         ),
       ),

@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../core/core_api.dart';
 import '../state/app_scope.dart';
+import '../theme.dart';
 import 'confirm_wipe_screen.dart';
-import 'device_screen.dart';
 import 'flash_progress_screen.dart';
+import 'home_screen.dart';
 
 /// Shows the screen that matches the job's state: setup when there is no
 /// job, then confirmation, then progress and the result.
@@ -22,7 +23,7 @@ class RootScreen extends StatelessWidget {
       builder: (context, _) {
         final Widget screen;
         if (flash.jobId == null) {
-          screen = const DeviceScreen();
+          screen = const HomeScreen();
         } else if (flash.event?.state == FlashState.awaitingConfirm &&
             flash.event?.confirm != null) {
           screen = ConfirmWipeScreen(prompt: flash.event!.confirm!);
@@ -30,7 +31,7 @@ class RootScreen extends StatelessWidget {
           screen = const FlashProgressScreen();
         }
         return AnimatedSwitcher(
-          duration: const Duration(milliseconds: 200),
+          duration: motionDuration(context, const Duration(milliseconds: 250)),
           child: screen,
         );
       },

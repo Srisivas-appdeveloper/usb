@@ -4,8 +4,8 @@ import '../state/failure.dart';
 
 enum NoticeTone { neutral, success, warning, error }
 
-/// A tinted box carrying a short message, used for every status, warning
-/// and error in the app so they look alike.
+/// A box carrying a short message, used for every status, warning and
+/// error in the app so they look alike.
 class Notice extends StatelessWidget {
   const Notice({
     super.key,
@@ -31,20 +31,14 @@ class Notice extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final (background, foreground) = switch (tone) {
+    final (background, mark) = switch (tone) {
       NoticeTone.neutral => (
         scheme.surfaceContainerHigh,
         scheme.onSurfaceVariant,
       ),
-      NoticeTone.success => (
-        scheme.primaryContainer,
-        scheme.onPrimaryContainer,
-      ),
-      NoticeTone.warning => (
-        scheme.tertiaryContainer,
-        scheme.onTertiaryContainer,
-      ),
-      NoticeTone.error => (scheme.errorContainer, scheme.onErrorContainer),
+      NoticeTone.success => (scheme.surfaceContainerHigh, scheme.primary),
+      NoticeTone.warning => (scheme.surfaceContainerHigh, scheme.error),
+      NoticeTone.error => (scheme.errorContainer, scheme.error),
     };
 
     return Container(
@@ -52,32 +46,22 @@ class Notice extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: foreground),
+          Icon(icon, color: mark),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (title != null) ...[
-                  Text(
-                    title!,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      color: foreground,
-                    ),
-                  ),
+                  Text(title!, style: theme.textTheme.titleSmall),
                   const SizedBox(height: 4),
                 ],
-                Text(
-                  body,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: foreground,
-                  ),
-                ),
+                Text(body, style: theme.textTheme.bodyMedium),
               ],
             ),
           ),

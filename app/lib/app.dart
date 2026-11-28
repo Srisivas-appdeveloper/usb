@@ -50,6 +50,7 @@ class _BootPilotAppState extends State<BootPilotApp> {
       flash: _flash,
       child: MaterialApp(
         title: 'BootPilot',
+        debugShowCheckedModeBanner: false,
         theme: buildTheme(Brightness.light),
         darkTheme: buildTheme(Brightness.dark),
         home: const RootScreen(),

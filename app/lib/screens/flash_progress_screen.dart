@@ -4,10 +4,14 @@ import '../core/core_api.dart';
 import '../format.dart';
 import '../state/app_scope.dart';
 import '../state/flash_controller.dart';
+import '../theme.dart';
 import '../widgets/notice.dart';
+import '../widgets/screen_label.dart';
+import '../widgets/usb_stick.dart';
 
-/// Shows a job from its first write to its result, following the job's
-/// events as they arrive.
+/// Shows a job from its first write to its result. The stick fills while
+/// the drive is written, is swept in the accent colour while it is
+/// verified, and stays as it ended when the job stops.
 class FlashProgressScreen extends StatelessWidget {
   const FlashProgressScreen({super.key});
 
@@ -43,8 +47,43 @@ class FlashProgressScreen extends StatelessWidget {
     return ListenableBuilder(
       listenable: flash,
       builder: (context, _) {
+        final theme = Theme.of(context);
+        final scheme = theme.colorScheme;
         final event = flash.event;
+        final state = event?.state;
         final ended = event != null && event.state.isTerminal;
+
+        // How far each pass got. A finished job shows both complete; a
+        // stopped one shows where its last progress report left it.
+        final progress = ended ? flash.lastRunning : event;
+        final (written, verified) = switch ((state, progress?.state)) {
+          (FlashState.done, _) => (1.0, 1.0),
+          (_, FlashState.writing) => (progress!.progress, 0.0),
+          (_, FlashState.verifyingWrite) => (1.0, progress!.progress),
+          _ => (0.0, 0.0),
+        };
+
+        final drive = [
+          flash.prompt?.vendor ?? '',
+          flash.prompt?.product ?? '',
+        ].where((part) => part.trim().isNotEmpty).join(' ');
+        final driveName = drive.isEmpty ? 'the drive' : drive;
+        final imageName = flash.prompt?.imageName ?? 'the image';
+
+        final (label, headline) = switch (state) {
+          FlashState.writing => (
+            'Flashing',
+            'Writing $imageName to $driveName',
+          ),
+          FlashState.verifyingWrite => (
+            'Flashing',
+            'Checking every byte on $driveName',
+          ),
+          FlashState.done => ('Finished', 'The drive is ready'),
+          FlashState.failed => ('Flash failed', 'The drive was not finished'),
+          FlashState.cancelled => ('Cancelled', 'Flashing was cancelled'),
+          _ => ('Flashing', 'Starting'),
+        };
 
         return PopScope(
           canPop: false,
@@ -57,41 +96,77 @@ class FlashProgressScreen extends StatelessWidget {
             }
           },
           child: Scaffold(
-            appBar: AppBar(
-              automaticallyImplyLeading: false,
-              title: Text(switch (event?.state) {
-                FlashState.done => 'Finished',
-                FlashState.failed => 'Flash failed',
-                FlashState.cancelled => 'Cancelled',
-                _ => 'Flashing',
-              }),
-            ),
             body: SafeArea(
               bottom: false,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
-                children: [
-                  if (event == null || !ended)
-                    _Progress(event: event)
-                  else
-                    _Result(event: event),
-                  if (flash.failure != null) ...[
-                    const SizedBox(height: 16),
-                    Notice.failure(flash.failure!),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ScreenLabel(label),
+                    const SizedBox(height: 20),
+                    Semantics(
+                      header: true,
+                      liveRegion: true,
+                      child: Text(
+                        headline,
+                        style: theme.textTheme.headlineLarge,
+                      ),
+                    ),
+                    const SizedBox(height: 28),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        StickVessel(
+                          level: written,
+                          color: scheme.onSurface,
+                          sweep: verified,
+                          sweepColor: scheme.primary,
+                          alarmed: state == FlashState.failed,
+                          semanticLabel:
+                              'The drive: ${(written * 100).floor()} percent written, '
+                              '${(verified * 100).floor()} percent verified',
+                        ),
+                        const SizedBox(width: 20),
+                        Expanded(
+                          child: ended
+                              ? _Outcome(event: event)
+                              : _Numbers(event: event),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 28),
+                    if (ended)
+                      ..._resultDetails(context, event)
+                    else ...[
+                      if (event?.message != null) ...[
+                        Text(event!.message!),
+                        const SizedBox(height: 12),
+                      ],
+                      const Notice(
+                        tone: NoticeTone.neutral,
+                        icon: Icons.usb,
+                        body:
+                            'Keep the drive connected. You can leave this screen: '
+                            'flashing continues in the background.',
+                      ),
+                    ],
+                    if (flash.failure != null) ...[
+                      const SizedBox(height: 12),
+                      Notice.failure(flash.failure!),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
             bottomNavigationBar: SafeArea(
               key: const ValueKey('primary-action'),
-              minimum: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              minimum: const EdgeInsets.fromLTRB(20, 8, 20, 16),
               child: ended
                   ? FilledButton(
                       onPressed: flash.dismissJob,
                       child: Text(
-                        event.state == FlashState.done
-                            ? 'Done'
-                            : 'Back to start',
+                        state == FlashState.done ? 'Done' : 'Back to start',
                       ),
                     )
                   : OutlinedButton(
@@ -104,10 +179,46 @@ class FlashProgressScreen extends StatelessWidget {
       },
     );
   }
+
+  /// What is said below the stick once the job has ended.
+  static List<Widget> _resultDetails(BuildContext context, JobEvent event) {
+    final error = event.error;
+    return [
+      if (error != null) ...[
+        Notice(
+          tone: NoticeTone.error,
+          icon: Icons.error_outline,
+          title: error.detail,
+          body: error.hint,
+        ),
+        if (error.recoverable) ...[
+          const SizedBox(height: 12),
+          const Notice(
+            tone: NoticeTone.neutral,
+            icon: Icons.restore,
+            body:
+                'What was written so far is kept. Go back to the start '
+                'screen to resume this flash.',
+          ),
+        ],
+      ] else if (event.message != null)
+        // Selectable so the SHA-256 can be copied and compared.
+        SelectableText(event.message!, style: factStyle(context)),
+      if (event.state == FlashState.done) ...[
+        const SizedBox(height: 12),
+        const Notice(
+          tone: NoticeTone.success,
+          icon: Icons.eject_outlined,
+          body: 'You can unplug the drive now.',
+        ),
+      ],
+    ];
+  }
 }
 
-class _Progress extends StatelessWidget {
-  const _Progress({required this.event});
+/// Progress, speed and time left, beside the stick while the job runs.
+class _Numbers extends StatelessWidget {
+  const _Numbers({required this.event});
 
   final JobEvent? event;
 
@@ -122,121 +233,50 @@ class _Progress extends StatelessWidget {
         (event.state == FlashState.writing || verifying) &&
         event.bytesTotal > 0;
 
+    if (!moving) {
+      return Text(
+        'Waiting for the drive',
+        style: theme.textTheme.bodyLarge?.copyWith(
+          color: scheme.onSurfaceVariant,
+        ),
+      );
+    }
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: _Step(
-                label: 'Write',
-                icon: Icons.edit_outlined,
-                active: !verifying,
-                done: verifying,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _Step(
-                label: 'Verify',
-                icon: Icons.fact_check_outlined,
-                active: verifying,
-                done: false,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 40),
         Text(
-          moving ? '${(event.progress * 100).floor()}%' : '…',
-          textAlign: TextAlign.center,
-          style: theme.textTheme.displayMedium?.copyWith(color: scheme.primary),
+          verifying ? 'Verifying' : 'Writing',
+          style: theme.textTheme.labelLarge?.copyWith(color: scheme.primary),
         ),
-        const SizedBox(height: 16),
-        LinearProgressIndicator(value: moving ? event.progress : null),
-        const SizedBox(height: 16),
-        if (moving) ...[
-          Text(
-            '${formatBytes(event.bytesDone)} of ${formatBytes(event.bytesTotal)}',
-            textAlign: TextAlign.center,
-            style: theme.textTheme.titleMedium,
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            '${(event.progress * 100).floor()}%',
+            style: theme.textTheme.displayMedium,
           ),
-          const SizedBox(height: 4),
-          Text(
-            [
-              if (event.speedBps > 0) formatSpeed(event.speedBps),
-              if (event.etaS != null) formatRemaining(event.etaS!),
-            ].join(' · '),
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-        if (event?.message != null) ...[
-          const SizedBox(height: 12),
-          Text(event!.message!, textAlign: TextAlign.center),
-        ],
-        const SizedBox(height: 40),
-        const Notice(
-          tone: NoticeTone.neutral,
-          icon: Icons.usb,
-          body:
-              'Keep the drive connected. You can leave this screen: '
-              'flashing continues in the background.',
+        ),
+        const SizedBox(height: 8),
+        Text(
+          '${formatBytes(event.bytesDone)} of ${formatBytes(event.bytesTotal)}',
+          style: factStyle(context).copyWith(color: scheme.onSurface),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          [
+            if (event.speedBps > 0) formatSpeed(event.speedBps),
+            if (event.etaS != null) formatRemaining(event.etaS!),
+          ].join(' · '),
+          style: factStyle(context),
         ),
       ],
     );
   }
 }
 
-class _Step extends StatelessWidget {
-  const _Step({
-    required this.label,
-    required this.icon,
-    required this.active,
-    required this.done,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool active;
-  final bool done;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final highlighted = active || done;
-    final foreground = highlighted
-        ? scheme.onPrimaryContainer
-        : scheme.onSurfaceVariant;
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-      decoration: BoxDecoration(
-        color: highlighted
-            ? scheme.primaryContainer
-            : scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(12),
-        border: active ? Border.all(color: scheme.primary, width: 2) : null,
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(done ? Icons.check : icon, size: 20, color: foreground),
-          const SizedBox(width: 8),
-          Text(
-            label,
-            style: theme.textTheme.labelLarge?.copyWith(color: foreground),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Result extends StatelessWidget {
-  const _Result({required this.event});
+/// The verdict beside the stick once the job has ended.
+class _Outcome extends StatelessWidget {
+  const _Outcome({required this.event});
 
   final JobEvent event;
 
@@ -245,69 +285,29 @@ class _Result extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final error = event.error;
-    final (icon, color, headline) = switch (event.state) {
+    final (icon, color, verdict) = switch (event.state) {
       FlashState.done => (
         Icons.check_circle,
         scheme.primary,
-        'The drive is ready',
+        'Written and verified',
       ),
       FlashState.cancelled => (
         Icons.cancel,
         scheme.onSurfaceVariant,
-        'Flashing was cancelled',
+        'Stopped by you',
       ),
-      _ => (Icons.error, scheme.error, 'The drive was not finished'),
+      _ => (Icons.error, scheme.error, 'Stopped by an error'),
     };
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, size: 72, color: color),
-        const SizedBox(height: 16),
-        Text(
-          headline,
-          textAlign: TextAlign.center,
-          style: theme.textTheme.headlineSmall,
-        ),
-        const SizedBox(height: 24),
+        Icon(icon, size: 40, color: color),
+        const SizedBox(height: 8),
+        Text(verdict, style: theme.textTheme.titleMedium),
         if (error != null) ...[
-          Notice(
-            tone: NoticeTone.error,
-            icon: Icons.error_outline,
-            title: error.detail,
-            body: error.hint,
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'Error code: ${error.code}',
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-          if (error.recoverable) ...[
-            const SizedBox(height: 12),
-            const Notice(
-              tone: NoticeTone.neutral,
-              icon: Icons.restore,
-              body:
-                  'What was written so far is kept. Go back to the start '
-                  'screen to resume this flash.',
-            ),
-          ],
-        ] else if (event.message != null)
-          SelectableText(
-            event.message!,
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodyLarge,
-          ),
-        if (event.state == FlashState.done) ...[
-          const SizedBox(height: 24),
-          const Notice(
-            tone: NoticeTone.success,
-            icon: Icons.eject_outlined,
-            body: 'You can unplug the drive now.',
-          ),
+          const SizedBox(height: 8),
+          Text('Error code: ${error.code}', style: factStyle(context)),
         ],
       ],
     );
