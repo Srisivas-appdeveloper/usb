@@ -322,10 +322,14 @@ fn describe(device: &mut dyn BlockDevice, volume: &Volume) -> Result<Library, Li
     let cluster = volume.cluster_bytes();
     let free_bytes = volume.free_bytes();
     let total_bytes = volume.total_bytes();
-    let images_bytes: u64 = images
+    // The sizes come from the drive: files that claim more than exists
+    // must not add up past what a number holds.
+    let images_bytes = images
         .iter()
-        .map(|file| volume.allocated_bytes(file.size))
-        .sum();
+        .fold(0u64, |sum, file| {
+            sum.saturating_add(volume.allocated_bytes(file.size))
+        })
+        .min(total_bytes);
     // The drive's own bookkeeping, the two folders and the settings file
     // are neither images nor the user's files.
     let config_file_bytes = match folder(CONFIG_FOLDER) {
@@ -336,10 +340,14 @@ fn describe(device: &mut dyn BlockDevice, volume: &Volume) -> Result<Library, Li
             .map_or(0, |file| volume.allocated_bytes(file.size)),
         None => 0,
     };
-    let own_bytes = volume.system_bytes()
-        + folder(IMAGES_FOLDER).map_or(0, |file| file.size)
-        + folder(CONFIG_FOLDER).map_or(0, |file| file.size)
-        + config_file_bytes;
+    let own_bytes = [
+        volume.system_bytes(),
+        folder(IMAGES_FOLDER).map_or(0, |file| file.size),
+        folder(CONFIG_FOLDER).map_or(0, |file| file.size),
+        config_file_bytes,
+    ]
+    .into_iter()
+    .fold(0u64, u64::saturating_add);
     let missing_folders = [IMAGES_FOLDER, CONFIG_FOLDER]
         .into_iter()
         .filter(|name| folder(name).is_none())

@@ -1185,6 +1185,45 @@ mod tests {
     }
 
     #[test]
+    fn images_recorded_with_absurd_sizes_do_not_break_the_space_figures() {
+        let bench = Bench::new(300);
+        bench.set_up_with("one.iso", &image(MIB));
+        bench.add("two.iso", &image(MIB), Faults::default(), Answer::Correct);
+
+        // Each image's entries say it is nearly as long as a number can
+        // say, with the checksum of its entries made right again.
+        let mut stick = bench.stick();
+        for name in ["one.iso", "two.iso"] {
+            let units: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            let name_entry = stick
+                .windows(units.len())
+                .position(|window| window == units)
+                .unwrap()
+                - 2;
+            let set = name_entry - 64;
+            stick[set + 32 + 24..set + 32 + 32].copy_from_slice(&(u64::MAX - 5).to_le_bytes());
+            let mut sum = 0u16;
+            for (index, &byte) in stick[set..set + 96].iter().enumerate() {
+                if index != 2 && index != 3 {
+                    sum = sum.rotate_right(1).wrapping_add(u16::from(byte));
+                }
+            }
+            stick[set + 2..set + 4].copy_from_slice(&sum.to_le_bytes());
+        }
+        fs::write(bench.stick_path(), &stick).unwrap();
+
+        let found = bench.found();
+        assert_eq!(found.images.len(), 2);
+        assert_eq!(found.images_bytes, found.total_bytes);
+        assert_eq!(found.other_bytes, 0);
+        let mut device = bench.device(Faults::default());
+        assert_eq!(
+            delete_image(device.as_mut(), "one.iso").unwrap_err().code,
+            ErrorCode::FilesystemError
+        );
+    }
+
+    #[test]
     fn a_ventoy_drive_with_a_damaged_filesystem_is_reported_as_unreadable() {
         let bench = Bench::new(300);
         bench.set_up_with("one.iso", &image(MIB));
