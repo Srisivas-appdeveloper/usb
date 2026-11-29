@@ -6,9 +6,9 @@
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `downloads`, `event`, `from_device`, `manager`, `new`, `open_image`, `open_usb`, `signed`, `start`, `storage`, `stored`
+// These functions are ignored because they are not marked as `pub`: `downloads`, `event`, `from_device`, `item`, `manager`, `new`, `open_usb`, `signed`, `start`, `storage`, `stored_path`, `stored`, `take_file`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Downloads`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 /// Sets the directory holding the resumable job record. Call once at start.
 Future<void> initCore({
@@ -24,35 +24,34 @@ Future<void> initCore({
 Future<DeviceReport> probeUsb({required int usbFd}) =>
     RustLib.instance.api.crateApiProbeUsb(usbFd: usbFd);
 
-/// Starts a raw flash and returns its job id. The job stops in
-/// `AwaitingConfirm` until `confirm_wipe` succeeds; nothing is written
-/// before that. `image_fd` is consumed, `usb_fd` stays with the platform.
-Future<String> startRawFlash({
-  required int usbFd,
-  required int imageFd,
-  required String imageName,
-}) => RustLib.instance.api.crateApiStartRawFlash(
-  usbFd: usbFd,
-  imageFd: imageFd,
-  imageName: imageName,
-);
-
-/// Starts a multiboot job and returns its job id.
+/// Carries out a plan on the drive behind `usb_fd` and returns the job's
+/// id.
 ///
-/// With `ventoy_archive_fd`, the drive is erased, set up as a Ventoy drive
-/// from that archive and the image copied onto it; the job stops in
-/// `AwaitingConfirm` first, exactly like a raw flash. Without it, the image
-/// is added to a drive that already is a Ventoy drive, which erases
-/// nothing. `image_fd` and `ventoy_archive_fd` are consumed.
-Future<String> startMultiboot({
+/// The plan is checked here again, against the catalog and against what
+/// the core itself reads from the drive and the image file; nothing the UI
+/// believes about either is taken on trust. A catalog image is opened from
+/// the downloads folder by the core. A plan for a file of the user's own
+/// needs `own_file_fd` and `own_file_name`.
+///
+/// A single bootable drive, and a multiboot drive that has to be set up
+/// first, stop in `AwaitingConfirm` until `confirm_wipe` succeeds; nothing
+/// is written before that. Setting up uses `ventoy_archive_fd` if given,
+/// otherwise the downloaded Ventoy release. An image added to a drive that
+/// already is a multiboot drive erases nothing.
+///
+/// `own_file_fd` and `ventoy_archive_fd` are consumed; `usb_fd` stays with
+/// the platform.
+Future<String> startPlan({
+  required String planJson,
   required int usbFd,
-  required int imageFd,
-  required String imageName,
+  int? ownFileFd,
+  String? ownFileName,
   int? ventoyArchiveFd,
-}) => RustLib.instance.api.crateApiStartMultiboot(
+}) => RustLib.instance.api.crateApiStartPlan(
+  planJson: planJson,
   usbFd: usbFd,
-  imageFd: imageFd,
-  imageName: imageName,
+  ownFileFd: ownFileFd,
+  ownFileName: ownFileName,
   ventoyArchiveFd: ventoyArchiveFd,
 );
 
@@ -136,6 +135,35 @@ Future<DownloadEvent?> latestDownload() =>
 /// Deletes a downloaded file, or the unfinished download of that name.
 Future<void> deleteDownload({required String fileName}) =>
     RustLib.instance.api.crateApiDeleteDownload(fileName: fileName);
+
+/// Checks a plan and says what carrying it out would do. Changes nothing.
+Future<PlanPreview> validatePlan({
+  required String planJson,
+  required PlanContext context,
+}) => RustLib.instance.api.crateApiValidatePlan(
+  planJson: planJson,
+  context: context,
+);
+
+/// The catalog images that answer the wizard's second question for
+/// `goal`. Empty for a file of the user's own.
+Future<List<CatalogItem>> wizardImages({required WizardGoal goal}) =>
+    RustLib.instance.api.crateApiWizardImages(goal: goal);
+
+/// The answers to the wizard's third question for a catalog entry, or for
+/// a file of the user's own when `catalog_id` is `None`.
+Future<List<WizardLayout>> wizardLayouts({String? catalogId}) =>
+    RustLib.instance.api.crateApiWizardLayouts(catalogId: catalogId);
+
+/// The plan for an image and a kind of drive, as `plan.json`. This is how
+/// the wizard and the sentence on the home screen write their plans.
+Future<String> makePlan({String? catalogId, required PlanMode mode}) =>
+    RustLib.instance.api.crateApiMakePlan(catalogId: catalogId, mode: mode);
+
+/// Searches the bundled laptop list, best match first. An empty query
+/// lists everything.
+Future<List<LaptopHit>> advisorSearch({required String query}) =>
+    RustLib.instance.api.crateApiAdvisorSearch(query: query);
 
 /// A typed failure with a hint the UI shows as-is.
 class ApiError implements FrbException {
@@ -583,6 +611,57 @@ class JobEvent {
           error == other.error;
 }
 
+/// What the laptop advisor knows about one maker's laptops. A field is
+/// `None` when the maker's pages do not say.
+class LaptopHit {
+  final String maker;
+  final List<String> lines;
+  final String? bootMenu;
+  final String? setup;
+  final String? secureBoot;
+  final String? tpm;
+  final List<String> notes;
+
+  /// The maker's pages this was taken from.
+  final List<String> sources;
+
+  const LaptopHit({
+    required this.maker,
+    required this.lines,
+    this.bootMenu,
+    this.setup,
+    this.secureBoot,
+    this.tpm,
+    required this.notes,
+    required this.sources,
+  });
+
+  @override
+  int get hashCode =>
+      maker.hashCode ^
+      lines.hashCode ^
+      bootMenu.hashCode ^
+      setup.hashCode ^
+      secureBoot.hashCode ^
+      tpm.hashCode ^
+      notes.hashCode ^
+      sources.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LaptopHit &&
+          runtimeType == other.runtimeType &&
+          maker == other.maker &&
+          lines == other.lines &&
+          bootMenu == other.bootMenu &&
+          setup == other.setup &&
+          secureBoot == other.secureBoot &&
+          tpm == other.tpm &&
+          notes == other.notes &&
+          sources == other.sources;
+}
+
 /// The images on a multiboot drive and the room left for more.
 class Library {
   final List<LibraryItem> images;
@@ -628,6 +707,127 @@ class LibraryItem {
           bytes == other.bytes;
 }
 
+/// What is known around a plan when it is checked for display.
+class PlanContext {
+  /// The file of the user's own that the plan would write, if chosen.
+  final String? ownFileName;
+  final PlatformInt64? ownFileBytes;
+  final PlanDrive? drive;
+
+  const PlanContext({this.ownFileName, this.ownFileBytes, this.drive});
+
+  @override
+  int get hashCode =>
+      ownFileName.hashCode ^ ownFileBytes.hashCode ^ drive.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlanContext &&
+          runtimeType == other.runtimeType &&
+          ownFileName == other.ownFileName &&
+          ownFileBytes == other.ownFileBytes &&
+          drive == other.drive;
+}
+
+/// The drive a plan is checked against, as the core reported it.
+class PlanDrive {
+  final String name;
+  final PlatformInt64 capacityBytes;
+
+  /// Set when the drive is a multiboot drive whose images can be
+  /// managed: how many it holds and the room left.
+  final int? multibootImages;
+  final PlatformInt64? multibootFreeBytes;
+
+  /// Whether it is a multiboot drive whose images cannot be managed.
+  final bool multibootUnmanaged;
+
+  const PlanDrive({
+    required this.name,
+    required this.capacityBytes,
+    this.multibootImages,
+    this.multibootFreeBytes,
+    required this.multibootUnmanaged,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      capacityBytes.hashCode ^
+      multibootImages.hashCode ^
+      multibootFreeBytes.hashCode ^
+      multibootUnmanaged.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlanDrive &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          capacityBytes == other.capacityBytes &&
+          multibootImages == other.multibootImages &&
+          multibootFreeBytes == other.multibootFreeBytes &&
+          multibootUnmanaged == other.multibootUnmanaged;
+}
+
+/// How an image ends up on a drive: the `mode` of a plan.
+enum PlanMode {
+  /// Written over the whole drive.
+  raw,
+
+  /// Copied as a file onto a multiboot (Ventoy) drive.
+  multiboot,
+}
+
+/// A plan that passed the validator, with everything said about it. All
+/// of the text is written by the core.
+class PlanPreview {
+  /// The catalog entry the plan is for; `None` for a file of the
+  /// user's own.
+  final String? catalogId;
+  final PlanMode mode;
+  final String summary;
+
+  /// Whether carrying the plan out erases the drive; `None` while that
+  /// depends on the drive.
+  final bool? erasesDrive;
+  final List<String> warnings;
+
+  /// What to do with the finished drive, in order.
+  final List<String> nextSteps;
+
+  const PlanPreview({
+    this.catalogId,
+    required this.mode,
+    required this.summary,
+    this.erasesDrive,
+    required this.warnings,
+    required this.nextSteps,
+  });
+
+  @override
+  int get hashCode =>
+      catalogId.hashCode ^
+      mode.hashCode ^
+      summary.hashCode ^
+      erasesDrive.hashCode ^
+      warnings.hashCode ^
+      nextSteps.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlanPreview &&
+          runtimeType == other.runtimeType &&
+          catalogId == other.catalogId &&
+          mode == other.mode &&
+          summary == other.summary &&
+          erasesDrive == other.erasesDrive &&
+          warnings == other.warnings &&
+          nextSteps == other.nextSteps;
+}
+
 /// The Ventoy release a multiboot drive is set up with. The app does not
 /// contain it: the user supplies the archive and the core checks its hash.
 class VentoyRelease {
@@ -652,4 +852,40 @@ class VentoyRelease {
           version == other.version &&
           fileName == other.fileName &&
           url == other.url;
+}
+
+/// The first question of the wizard: what the drive is for.
+enum WizardGoal { linux, windows, repair, ownFile }
+
+/// One answer to the wizard's third question.
+class WizardLayout {
+  final PlanMode mode;
+
+  /// Whether the image may be written this way.
+  final bool allowed;
+  final String title;
+
+  /// What the answer means, or why it is not open for this image.
+  final String detail;
+
+  const WizardLayout({
+    required this.mode,
+    required this.allowed,
+    required this.title,
+    required this.detail,
+  });
+
+  @override
+  int get hashCode =>
+      mode.hashCode ^ allowed.hashCode ^ title.hashCode ^ detail.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WizardLayout &&
+          runtimeType == other.runtimeType &&
+          mode == other.mode &&
+          allowed == other.allowed &&
+          title == other.title &&
+          detail == other.detail;
 }

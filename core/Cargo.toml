@@ -6,6 +6,7 @@ members = [
     "crates/disk",
     "crates/download",
     "crates/ventoy",
+    "crates/plan",
     "crates/jobs",
     "crates/api",
 ]
@@ -22,6 +23,7 @@ bootpilot_catalog = { path = "crates/catalog" }
 bootpilot_disk = { path = "crates/disk" }
 bootpilot_download = { path = "crates/download" }
 bootpilot_jobs = { path = "crates/jobs" }
+bootpilot_plan = { path = "crates/plan" }
 bootpilot_ventoy = { path = "crates/ventoy" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

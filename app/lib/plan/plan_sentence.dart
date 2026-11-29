@@ -1,30 +1,27 @@
-/// How the image ends up on the drive. Mirrors the `mode` field of the
-/// spec's plan.json.
-enum PlanMode {
-  /// The image is written over the whole drive.
-  raw('a single bootable drive'),
+import '../core/core_api.dart';
 
-  /// The drive is a Ventoy drive and the image is one file on it.
-  multiboot('a multiboot drive');
+export '../core/core_api.dart' show PlanMode;
 
-  const PlanMode(this.phrase);
-
-  /// The mode as it reads at the end of the sentence.
-  final String phrase;
+/// How each kind of drive reads at the end of the sentence.
+extension PlanModePhrase on PlanMode {
+  String get phrase => switch (this) {
+    PlanMode.raw => 'a single bootable drive',
+    PlanMode.multiboot => 'a multiboot drive',
+  };
 }
 
-/// The plan as the home screen states it:
+/// The plan as the home screen and the wizard state it:
 /// "Put [image] on [drive] as [mode]."
 ///
-/// This is the one place the plan's parts come together, so a later source
-/// of plans (the validated plan.json of the spec) fills the same slots. The
-/// drive is deliberately not part of any plan a model may produce: it is
-/// only ever chosen by the user on this phone.
+/// The image and the kind of drive are the two fields of a plan.json; the
+/// core validates them and writes everything else said about the plan. The
+/// drive is deliberately not part of any plan: it is only ever chosen by
+/// the user on this phone.
 class PlanSentence {
   const PlanSentence({
     this.imageName,
     this.driveName,
-    this.mode = PlanMode.raw,
+    this.mode,
     this.resuming = false,
   });
 
@@ -34,7 +31,8 @@ class PlanSentence {
   /// The target drive, or null while none is chosen.
   final String? driveName;
 
-  final PlanMode mode;
+  /// The kind of drive to make, or null while the wizard has not asked.
+  final PlanMode? mode;
 
   /// Whether this plan continues an interrupted flash. Only a raw flash
   /// can be resumed, so the mode is not part of that sentence.
@@ -42,12 +40,15 @@ class PlanSentence {
 
   static const imagePlaceholder = 'an image';
   static const drivePlaceholder = 'a USB drive';
+  static const modePlaceholder = 'some kind of drive';
 
   String get opening => resuming ? 'Resume putting' : 'Put';
 
   /// The whole sentence as plain text, for screen readers.
   String get spoken {
-    final ending = resuming ? 'where it stopped' : 'as ${mode.phrase}';
+    final ending = resuming
+        ? 'where it stopped'
+        : 'as ${mode?.phrase ?? modePlaceholder}';
     return '$opening ${imageName ?? imagePlaceholder} on '
         '${driveName ?? drivePlaceholder} $ending.';
   }

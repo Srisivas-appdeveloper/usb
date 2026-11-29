@@ -18,9 +18,9 @@ class PlanSentenceView extends StatelessWidget {
   final PlanSentence sentence;
   final TokenState imageState;
   final TokenState driveState;
-  final VoidCallback onImageTap;
-  final VoidCallback onDriveTap;
-  final VoidCallback onModeTap;
+  final VoidCallback? onImageTap;
+  final VoidCallback? onDriveTap;
+  final VoidCallback? onModeTap;
 
   @override
   Widget build(BuildContext context) {
@@ -68,9 +68,12 @@ class PlanSentenceView extends StatelessWidget {
             // that could wrap onto a line of its own.
             SentenceToken(
               key: const ValueKey('token-mode'),
-              label: sentence.mode.phrase,
-              semanticLabel: 'Kind of drive: ${sentence.mode.phrase}',
-              state: TokenState.accepted,
+              label: sentence.mode?.phrase ?? PlanSentence.modePlaceholder,
+              semanticLabel:
+                  'Kind of drive: ${sentence.mode?.phrase ?? 'not chosen'}',
+              state: sentence.mode == null
+                  ? TokenState.empty
+                  : TokenState.accepted,
               onTap: onModeTap,
             ),
           ],

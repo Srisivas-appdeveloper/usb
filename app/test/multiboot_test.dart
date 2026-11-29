@@ -95,7 +95,9 @@ void main() {
     expect(find.text('Chosen: ventoy-1.1.18-linux.tar.gz'), findsOneWidget);
 
     await tapPrimary(tester);
-    expect(core.calls, ['startMultiboot 41 42 ubuntu.iso setup']);
+    expect(core.calls, [
+      'startPlan own_file multiboot usb=41 file=ubuntu.iso ventoyFile=true',
+    ]);
     expect(platform.calls, [
       'openUsb 1002',
       'closeUsb 1002',
@@ -154,7 +156,9 @@ void main() {
       expect(find.text('Add to drive'), findsOneWidget);
 
       await tapPrimary(tester);
-      expect(core.calls, ['startMultiboot 41 42 mint.iso add']);
+      expect(core.calls, [
+        'startPlan own_file multiboot usb=41 file=mint.iso ventoyFile=false',
+      ]);
     },
   );
 
@@ -247,7 +251,9 @@ void main() {
       await tester.pumpAndSettle();
       await tapPrimary(tester);
       // A setup job: the core holds it at the wipe confirmation.
-      expect(core.calls, ['startMultiboot 41 42 ubuntu.iso setup']);
+      expect(core.calls, [
+        'startPlan own_file multiboot usb=41 file=ubuntu.iso ventoyFile=true',
+      ]);
     },
   );
 

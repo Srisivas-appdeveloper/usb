@@ -46,24 +46,13 @@ class UsbDeviceInfo {
   static String _hex(int value) => value.toRadixString(16).padLeft(4, '0');
 }
 
+/// An image file the user chose on the phone.
 class PickedImage {
-  const PickedImage({
-    required this.uri,
-    required this.name,
-    this.sizeBytes,
-    this.allowsRaw = true,
-    this.allowsMultiboot = true,
-  });
+  const PickedImage({required this.uri, required this.name, this.sizeBytes});
 
   final String uri;
   final String name;
   final int? sizeBytes;
-
-  /// Whether the catalog allows this image to be written over a whole
-  /// drive, and to be copied onto a multiboot drive. A file the user chose
-  /// themselves is not known to the catalog and may be tried either way.
-  final bool allowsRaw;
-  final bool allowsMultiboot;
 }
 
 /// Everything the app needs from Android itself.

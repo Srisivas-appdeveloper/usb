@@ -8,6 +8,7 @@ import 'state/app_scope.dart';
 import 'state/device_controller.dart';
 import 'state/download_controller.dart';
 import 'state/flash_controller.dart';
+import 'state/plan_controller.dart';
 import 'theme.dart';
 
 class BootPilotApp extends StatefulWidget {
@@ -35,6 +36,13 @@ class _BootPilotAppState extends State<BootPilotApp> {
     platform: widget.platform,
   );
 
+  late final PlanController _plan = PlanController(
+    core: widget.core,
+    flash: _flash,
+    devices: _devices,
+    downloads: _downloads,
+  );
+
   @override
   void initState() {
     super.initState();
@@ -45,6 +53,7 @@ class _BootPilotAppState extends State<BootPilotApp> {
 
   @override
   void dispose() {
+    _plan.dispose();
     _devices.dispose();
     _flash.dispose();
     _downloads.dispose();
@@ -57,6 +66,7 @@ class _BootPilotAppState extends State<BootPilotApp> {
       devices: _devices,
       flash: _flash,
       downloads: _downloads,
+      plan: _plan,
       child: MaterialApp(
         title: 'BootPilot',
         debugShowCheckedModeBanner: false,

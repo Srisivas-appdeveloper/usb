@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:bootpilot/core/core_api.dart';
 import 'package:bootpilot/platform/platform_bridge.dart';
@@ -321,28 +322,156 @@ class FakeCore implements CoreApi {
   @override
   Future<DeviceReport> probeUsb(int usbFd) async => nextReport;
 
+  /// Why the core refuses the plan when it is validated, if it should.
+  ApiError? planProblem;
+
+  /// The warnings the core attaches to a validated plan.
+  List<String> planWarnings = const [];
+
+  /// The context of the last plan that was validated.
+  PlanContext? lastPlanContext;
+
+  static const nextSteps = [
+    'Unplug the drive from the phone once BootPilot says it is done.',
+    'Choose the USB drive in the boot menu.',
+  ];
+
+  String _title(CatalogItem item) => '${item.name} ${item.version}';
+
   @override
-  Future<String> startRawFlash({
+  Future<String> makePlan({String? catalogId, required PlanMode mode}) async {
+    final item = catalogItems.where((item) => item.id == catalogId).firstOrNull;
+    if (item != null && mode == PlanMode.raw && !item.allowsRaw) {
+      throw ApiError(
+        code: 'PLAN_MODE_NOT_ALLOWED',
+        detail: '${_title(item)} cannot be written as a single bootable drive',
+        recoverable: false,
+        hint: 'Change the kind of drive to a multiboot drive.',
+      );
+    }
+    if (item != null && mode == PlanMode.multiboot && !item.allowsMultiboot) {
+      throw ApiError(
+        code: 'PLAN_MODE_NOT_ALLOWED',
+        detail: '${_title(item)} cannot be copied onto a multiboot drive',
+        recoverable: false,
+        hint: 'Change the kind of drive to a single bootable drive.',
+      );
+    }
+    return jsonEncode({'image': catalogId ?? 'own_file', 'mode': mode.name});
+  }
+
+  @override
+  Future<PlanPreview> validatePlan(String planJson, PlanContext context) async {
+    lastPlanContext = context;
+    if (planProblem != null) throw planProblem!;
+    final plan = jsonDecode(planJson) as Map<String, dynamic>;
+    final id = plan['image'] == 'own_file' ? null : plan['image'] as String;
+    final mode = PlanMode.values.byName(plan['mode'] as String);
+    final item = catalogItems.where((item) => item.id == id).firstOrNull;
+    final title = item != null
+        ? _title(item)
+        : context.ownFileName ?? 'the image you choose';
+    final drive = context.drive?.name ?? 'the drive you choose';
+    final adding =
+        mode == PlanMode.multiboot && context.drive?.multibootImages != null;
+    return PlanPreview(
+      catalogId: id,
+      mode: mode,
+      summary: adding
+          ? '$title will be copied onto $drive. Nothing on the drive is erased.'
+          : '$drive will be erased for $title.',
+      erasesDrive: !adding,
+      warnings: planWarnings,
+      nextSteps: nextSteps,
+    );
+  }
+
+  @override
+  Future<String> startPlan({
+    required String planJson,
     required int usbFd,
-    required int imageFd,
-    required String imageName,
+    int? ownFileFd,
+    String? ownFileName,
+    int? ventoyArchiveFd,
   }) async {
-    calls.add('startRawFlash $usbFd $imageFd $imageName');
+    final plan = jsonDecode(planJson) as Map<String, dynamic>;
+    calls.add(
+      'startPlan ${plan['image']} ${plan['mode']} usb=$usbFd '
+      'file=${ownFileName ?? '-'} ventoyFile=${ventoyArchiveFd != null}',
+    );
     return 'j_1';
   }
 
   @override
-  Future<String> startMultiboot({
-    required int usbFd,
-    required int imageFd,
-    required String imageName,
-    int? ventoyArchiveFd,
-  }) async {
-    calls.add(
-      'startMultiboot $usbFd $imageFd $imageName '
-      '${ventoyArchiveFd == null ? 'add' : 'setup'}',
-    );
-    return 'j_1';
+  Future<List<CatalogItem>> wizardImages(WizardGoal goal) async => [
+    for (final item in catalogItems)
+      if (item.kind ==
+          switch (goal) {
+            WizardGoal.linux => CatalogKind.linux,
+            WizardGoal.windows => CatalogKind.windows,
+            WizardGoal.repair => CatalogKind.rescue,
+            WizardGoal.ownFile => null,
+          })
+        item,
+  ];
+
+  @override
+  Future<List<WizardLayout>> wizardLayouts(String? catalogId) async {
+    final item = catalogItems.where((item) => item.id == catalogId).firstOrNull;
+    return [
+      WizardLayout(
+        mode: PlanMode.raw,
+        allowed: item?.allowsRaw ?? true,
+        title: 'Only this',
+        detail: item?.allowsRaw ?? true
+            ? 'The image is written over the whole drive.'
+            : 'Not possible: ${_title(item!)} only starts from a multiboot '
+                  'drive.',
+      ),
+      WizardLayout(
+        mode: PlanMode.multiboot,
+        allowed: item?.allowsMultiboot ?? true,
+        title: 'Several, to choose from',
+        detail: 'The drive is set up once with Ventoy.',
+      ),
+    ];
+  }
+
+  static const laptops = [
+    LaptopHit(
+      maker: 'Lenovo',
+      lines: ['ThinkPad'],
+      bootMenu: 'F12 when the logo screen is shown.',
+      setup: 'F1, pressed repeatedly when the logo screen is shown.',
+      secureBoot: null,
+      tpm: 'In the settings: Security > Security Chip.',
+      notes: ['Taken from three user guides.'],
+      sources: ['https://download.lenovo.com/guide.pdf'],
+    ),
+    LaptopHit(
+      maker: 'ASUS',
+      lines: [],
+      bootMenu: 'Hold Esc and press the power button.',
+      setup: null,
+      secureBoot: null,
+      tpm: null,
+      notes: [],
+      sources: ['https://www.asus.com/support/faq/1/'],
+    ),
+  ];
+
+  @override
+  Future<List<LaptopHit>> advisorSearch(String query) async {
+    calls.add('advisorSearch $query');
+    final wanted = query.trim().toLowerCase();
+    return [
+      for (final laptop in laptops)
+        if (wanted.isEmpty ||
+            '${laptop.maker} ${laptop.lines.join(' ')}'.toLowerCase().contains(
+              wanted,
+            ))
+          laptop,
+    ];
   }
 
   @override

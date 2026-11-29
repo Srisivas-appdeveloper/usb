@@ -83,6 +83,7 @@ dependencies = [
  "bootpilot_catalog",
  "bootpilot_download",
  "bootpilot_jobs",
+ "bootpilot_plan",
  "bootpilot_usbio",
  "bootpilot_ventoy",
  "flutter_rust_bridge",
@@ -130,6 +131,18 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+]
+
+[[package]]
+name = "bootpilot_plan"
+version = "0.1.0"
+dependencies = [
+ "bootpilot_catalog",
+ "bootpilot_disk",
+ "bootpilot_usbio",
+ "bootpilot_ventoy",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

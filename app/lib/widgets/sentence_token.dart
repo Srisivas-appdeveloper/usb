@@ -34,7 +34,9 @@ class SentenceToken extends StatelessWidget {
   /// What a screen reader says, e.g. "Image: ubuntu.iso".
   final String semanticLabel;
   final TokenState state;
-  final VoidCallback onTap;
+
+  /// Null for a part that cannot be changed where the sentence is shown.
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -59,9 +61,9 @@ class SentenceToken extends StatelessWidget {
 
     return Semantics(
       container: true,
-      button: true,
+      button: onTap != null,
       label: semanticLabel,
-      hint: 'Double tap to change',
+      hint: onTap == null ? null : 'Double tap to change',
       onTap: onTap,
       child: ExcludeSemantics(
         child: Material(

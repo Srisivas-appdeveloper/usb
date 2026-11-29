@@ -1,0 +1,31 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "image": {
+      "enum": [
+        "own_file",
+        "ubuntu-desktop",
+        "linux-mint-cinnamon",
+        "fedora-workstation",
+        "debian-netinst",
+        "alpine-standard",
+        "systemrescue",
+        "netboot-xyz",
+        "windows-11"
+      ],
+      "type": "string"
+    },
+    "mode": {
+      "enum": [
+        "raw",
+        "multiboot"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "image",
+    "mode"
+  ],
+  "type": "object"
+}

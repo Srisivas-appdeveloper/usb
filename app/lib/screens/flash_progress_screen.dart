@@ -8,6 +8,7 @@ import '../theme.dart';
 import '../widgets/notice.dart';
 import '../widgets/screen_label.dart';
 import '../widgets/usb_stick.dart';
+import 'advisor_screen.dart';
 
 /// Shows a job from its first write to its result. The stick fills while
 /// the drive is written, is swept in the accent colour while it is
@@ -144,7 +145,7 @@ class FlashProgressScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 28),
                     if (ended)
-                      ..._resultDetails(context, event)
+                      ..._resultDetails(context, event, flash.nextSteps)
                     else ...[
                       if (event?.message != null) ...[
                         Text(event!.message!),
@@ -188,7 +189,12 @@ class FlashProgressScreen extends StatelessWidget {
   }
 
   /// What is said below the stick once the job has ended.
-  static List<Widget> _resultDetails(BuildContext context, JobEvent event) {
+  static List<Widget> _resultDetails(
+    BuildContext context,
+    JobEvent event,
+    List<String> nextSteps,
+  ) {
+    final theme = Theme.of(context);
     final error = event.error;
     return [
       if (error != null) ...[
@@ -217,6 +223,42 @@ class FlashProgressScreen extends StatelessWidget {
           tone: NoticeTone.success,
           icon: Icons.eject_outlined,
           body: 'You can unplug the drive now.',
+        ),
+        const SizedBox(height: 24),
+        Semantics(
+          header: true,
+          child: Text(
+            'Starting a computer from it',
+            style: theme.textTheme.titleLarge,
+          ),
+        ),
+        // The steps are the core's, from the plan this job was started
+        // from.
+        for (final (index, step) in nextSteps.indexed)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 28,
+                  child: Text('${index + 1}.', style: factStyle(context)),
+                ),
+                Expanded(child: Text(step, style: theme.textTheme.bodyLarge)),
+              ],
+            ),
+          ),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (_) => const AdvisorScreen()),
+            ),
+            icon: const Icon(Icons.laptop),
+            label: const Text('Find the boot key of a laptop'),
+          ),
         ),
       ],
     ];
