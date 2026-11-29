@@ -5,6 +5,7 @@ import '../plan/plan_sentence.dart';
 import '../state/app_scope.dart';
 import '../theme.dart';
 import '../widgets/notice.dart';
+import 'catalog_screen.dart';
 
 /// Opens the sheet for the image part of the plan.
 Future<void> showImageSheet(BuildContext context) =>
@@ -73,14 +74,26 @@ class _ImageSheet extends StatelessWidget {
           const SizedBox(height: 16),
         ],
         Text(
-          'A hybrid ISO or disk image stored on this phone, the kind Linux '
-          'distributions publish for USB drives.',
+          'Download one from the catalog, or choose a hybrid ISO or disk '
+          'image that is stored on this phone already.',
           style: theme.textTheme.bodyMedium?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
         const SizedBox(height: 20),
         FilledButton.icon(
+          onPressed: () {
+            final navigator = Navigator.of(context);
+            navigator.pop();
+            navigator.push(
+              MaterialPageRoute<void>(builder: (_) => const CatalogScreen()),
+            );
+          },
+          icon: const Icon(Icons.download),
+          label: const Text('Download an image'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
           onPressed: () {
             Navigator.pop(context);
             flash.pickImage();

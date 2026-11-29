@@ -47,11 +47,23 @@ class UsbDeviceInfo {
 }
 
 class PickedImage {
-  const PickedImage({required this.uri, required this.name, this.sizeBytes});
+  const PickedImage({
+    required this.uri,
+    required this.name,
+    this.sizeBytes,
+    this.allowsRaw = true,
+    this.allowsMultiboot = true,
+  });
 
   final String uri;
   final String name;
   final int? sizeBytes;
+
+  /// Whether the catalog allows this image to be written over a whole
+  /// drive, and to be copied onto a multiboot drive. A file the user chose
+  /// themselves is not known to the catalog and may be tried either way.
+  final bool allowsRaw;
+  final bool allowsMultiboot;
 }
 
 /// Everything the app needs from Android itself.
@@ -83,6 +95,17 @@ abstract interface class PlatformBridge {
   Future<void> startFlashService(int deviceId);
 
   Future<bool> requestNotifications();
+
+  /// Directory for downloaded images, excluded from backups.
+  Future<String> downloadsDir();
+
+  /// Keeps the app alive while the core downloads. [bytes] is what is left
+  /// to fetch, or zero if that is not known.
+  Future<void> startDownloadKeeper(int bytes);
+
+  /// Opens the publisher's download [page] and returns the link to the
+  /// image it hands out, or null if the user backed out.
+  Future<String?> captureLink(String page);
 
   /// Fires whenever a USB device is attached or detached.
   Stream<void> usbChanges();
@@ -159,6 +182,17 @@ class MethodChannelPlatformBridge implements PlatformBridge {
 
   @override
   Future<bool> requestNotifications() => _invoke<bool>('requestNotifications');
+
+  @override
+  Future<String> downloadsDir() => _invoke<String>('downloadsDir');
+
+  @override
+  Future<void> startDownloadKeeper(int bytes) =>
+      _invoke<void>('startDownloadKeeper', {'bytes': bytes});
+
+  @override
+  Future<String?> captureLink(String page) =>
+      _invoke<String?>('captureLink', {'page': page});
 
   @override
   Stream<void> usbChanges() => _usbEvents.receiveBroadcastStream();

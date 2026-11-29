@@ -2,7 +2,9 @@
 resolver = "2"
 members = [
     "crates/usbio",
+    "crates/catalog",
     "crates/disk",
+    "crates/download",
     "crates/ventoy",
     "crates/jobs",
     "crates/api",
@@ -16,7 +18,9 @@ publish = false
 
 [workspace.dependencies]
 bootpilot_usbio = { path = "crates/usbio" }
+bootpilot_catalog = { path = "crates/catalog" }
 bootpilot_disk = { path = "crates/disk" }
+bootpilot_download = { path = "crates/download" }
 bootpilot_jobs = { path = "crates/jobs" }
 bootpilot_ventoy = { path = "crates/ventoy" }
 serde = { version = "1", features = ["derive"] }

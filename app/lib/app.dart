@@ -6,6 +6,7 @@ import 'platform/platform_bridge.dart';
 import 'screens/root_screen.dart';
 import 'state/app_scope.dart';
 import 'state/device_controller.dart';
+import 'state/download_controller.dart';
 import 'state/flash_controller.dart';
 import 'theme.dart';
 
@@ -29,17 +30,24 @@ class _BootPilotAppState extends State<BootPilotApp> {
     platform: widget.platform,
   );
 
+  late final DownloadController _downloads = DownloadController(
+    core: widget.core,
+    platform: widget.platform,
+  );
+
   @override
   void initState() {
     super.initState();
     _devices.init();
     _flash.init();
+    _downloads.init();
   }
 
   @override
   void dispose() {
     _devices.dispose();
     _flash.dispose();
+    _downloads.dispose();
     super.dispose();
   }
 
@@ -48,6 +56,7 @@ class _BootPilotAppState extends State<BootPilotApp> {
     return AppScope(
       devices: _devices,
       flash: _flash,
+      downloads: _downloads,
       child: MaterialApp(
         title: 'BootPilot',
         debugShowCheckedModeBanner: false,

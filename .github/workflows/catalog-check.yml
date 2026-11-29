@@ -1,0 +1,23 @@
+name: Catalog check
+
+# Asks the publishers' servers whether the files in data/catalog.json are
+# still where the catalog says, with the sizes and (for Windows) the hashes
+# it states. A failure means a release was replaced or moved and the
+# catalog needs updating. It is not part of CI: a publisher's outage should
+# not fail a pull request.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  catalog:
+    name: Check the catalog against its publishers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      # The two smallest entries are also downloaded and hashed.
+      - run: tools/check_catalog.py --hash netboot-xyz alpine-standard

@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1258103999;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -164522151;
 
 // Section: executor
 
@@ -47,6 +47,39 @@ flutter_rust_bridge::frb_generated_default_handler!();
 
 // Section: wire_funcs
 
+fn wire__crate__api__cancel_download_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "cancel_download",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_download_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::ApiError>((move || {
+                    let output_ok = crate::api::cancel_download(api_download_id)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__cancel_job_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -74,6 +107,38 @@ fn wire__crate__api__cancel_job_impl(
             move |context| {
                 transform_result_sse::<_, crate::api::ApiError>((move || {
                     let output_ok = crate::api::cancel_job(api_job_id)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__catalog_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "catalog",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::ApiError>((move || {
+                    let output_ok = crate::api::catalog()?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -108,6 +173,39 @@ fn wire__crate__api__confirm_wipe_impl(
             move |context| {
                 transform_result_sse::<_, crate::api::ApiError>((move || {
                     let output_ok = crate::api::confirm_wipe(api_job_id, api_typed_digits)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__delete_download_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "delete_download",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_file_name = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::ApiError>((move || {
+                    let output_ok = crate::api::delete_download(api_file_name)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -180,6 +278,75 @@ fn wire__crate__api__discard_interrupted_job_impl(
         },
     )
 }
+fn wire__crate__api__download_events_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "download_events",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_download_id = <String>::sse_decode(&mut deserializer);
+            let api_sink = <StreamSink<
+                crate::api::DownloadEvent,
+                flutter_rust_bridge::for_generated::SseCodec,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::ApiError>((move || {
+                    let output_ok = crate::api::download_events(api_download_id, api_sink)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__downloaded_ventoy_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "downloaded_ventoy",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::ApiError>((move || {
+                    let output_ok = crate::api::downloaded_ventoy()?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__init_core_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -203,10 +370,11 @@ fn wire__crate__api__init_core_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_state_dir = <String>::sse_decode(&mut deserializer);
+            let api_downloads_dir = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::ApiError>((move || {
-                    let output_ok = crate::api::init_core(api_state_dir)?;
+                    let output_ok = crate::api::init_core(api_state_dir, api_downloads_dir)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -276,6 +444,38 @@ fn wire__crate__api__job_events_impl(
             move |context| {
                 transform_result_sse::<_, crate::api::ApiError>((move || {
                     let output_ok = crate::api::job_events(api_job_id, api_sink)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__latest_download_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "latest_download",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::ApiError>((move || {
+                    let output_ok = crate::api::latest_download()?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -381,6 +581,41 @@ fn wire__crate__api__resume_flash_impl(
         },
     )
 }
+fn wire__crate__api__start_catalog_download_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "start_catalog_download",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_entry_id = <String>::sse_decode(&mut deserializer);
+            let api_captured_link = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::ApiError>((move || {
+                    let output_ok =
+                        crate::api::start_catalog_download(api_entry_id, api_captured_link)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__start_multiboot_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -458,6 +693,38 @@ fn wire__crate__api__start_raw_flash_impl(
         },
     )
 }
+fn wire__crate__api__start_ventoy_download_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "start_ventoy_download",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::ApiError>((move || {
+                    let output_ok = crate::api::start_ventoy_download()?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__ventoy_release_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -498,6 +765,16 @@ impl SseDecode for flutter_rust_bridge::for_generated::anyhow::Error {
     }
 }
 
+impl SseDecode
+    for StreamSink<crate::api::DownloadEvent, flutter_rust_bridge::for_generated::SseCodec>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <String>::sse_decode(deserializer);
+        return StreamSink::deserialize(inner);
+    }
+}
+
 impl SseDecode for StreamSink<crate::api::JobEvent, flutter_rust_bridge::for_generated::SseCodec> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -534,6 +811,55 @@ impl SseDecode for bool {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         deserializer.cursor.read_u8().unwrap() != 0
+    }
+}
+
+impl SseDecode for crate::api::CatalogItem {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_version = <String>::sse_decode(deserializer);
+        let mut var_kind = <crate::api::CatalogKind>::sse_decode(deserializer);
+        let mut var_summary = <String>::sse_decode(deserializer);
+        let mut var_fileName = <Option<String>>::sse_decode(deserializer);
+        let mut var_sizeBytes = <Option<i64>>::sse_decode(deserializer);
+        let mut var_capturePage = <Option<String>>::sse_decode(deserializer);
+        let mut var_allowsRaw = <bool>::sse_decode(deserializer);
+        let mut var_allowsMultiboot = <bool>::sse_decode(deserializer);
+        let mut var_license = <String>::sse_decode(deserializer);
+        let mut var_homepage = <String>::sse_decode(deserializer);
+        let mut var_downloaded = <Option<crate::api::DownloadedFile>>::sse_decode(deserializer);
+        let mut var_partialBytes = <Option<i64>>::sse_decode(deserializer);
+        return crate::api::CatalogItem {
+            id: var_id,
+            name: var_name,
+            version: var_version,
+            kind: var_kind,
+            summary: var_summary,
+            file_name: var_fileName,
+            size_bytes: var_sizeBytes,
+            capture_page: var_capturePage,
+            allows_raw: var_allowsRaw,
+            allows_multiboot: var_allowsMultiboot,
+            license: var_license,
+            homepage: var_homepage,
+            downloaded: var_downloaded,
+            partial_bytes: var_partialBytes,
+        };
+    }
+}
+
+impl SseDecode for crate::api::CatalogKind {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::CatalogKind::Linux,
+            1 => crate::api::CatalogKind::Rescue,
+            2 => crate::api::CatalogKind::Windows,
+            _ => unreachable!("Invalid variant for CatalogKind: {}", inner),
+        };
     }
 }
 
@@ -589,6 +915,64 @@ impl SseDecode for crate::api::DeviceReport {
             multiboot: var_multiboot,
             library_problem: var_libraryProblem,
             multiboot_unsupported: var_multibootUnsupported,
+        };
+    }
+}
+
+impl SseDecode for crate::api::DownloadEvent {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_downloadId = <String>::sse_decode(deserializer);
+        let mut var_state = <crate::api::DownloadState>::sse_decode(deserializer);
+        let mut var_progress = <f64>::sse_decode(deserializer);
+        let mut var_bytesDone = <i64>::sse_decode(deserializer);
+        let mut var_bytesTotal = <i64>::sse_decode(deserializer);
+        let mut var_speedBps = <i64>::sse_decode(deserializer);
+        let mut var_etaS = <Option<i64>>::sse_decode(deserializer);
+        let mut var_message = <Option<String>>::sse_decode(deserializer);
+        let mut var_error = <Option<crate::api::ApiError>>::sse_decode(deserializer);
+        let mut var_file = <Option<crate::api::DownloadedFile>>::sse_decode(deserializer);
+        return crate::api::DownloadEvent {
+            download_id: var_downloadId,
+            state: var_state,
+            progress: var_progress,
+            bytes_done: var_bytesDone,
+            bytes_total: var_bytesTotal,
+            speed_bps: var_speedBps,
+            eta_s: var_etaS,
+            message: var_message,
+            error: var_error,
+            file: var_file,
+        };
+    }
+}
+
+impl SseDecode for crate::api::DownloadState {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::DownloadState::Starting,
+            1 => crate::api::DownloadState::Downloading,
+            2 => crate::api::DownloadState::Verifying,
+            3 => crate::api::DownloadState::Done,
+            4 => crate::api::DownloadState::Failed,
+            5 => crate::api::DownloadState::Cancelled,
+            _ => unreachable!("Invalid variant for DownloadState: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::DownloadedFile {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_uri = <String>::sse_decode(deserializer);
+        let mut var_bytes = <i64>::sse_decode(deserializer);
+        return crate::api::DownloadedFile {
+            name: var_name,
+            uri: var_uri,
+            bytes: var_bytes,
         };
     }
 }
@@ -724,6 +1108,18 @@ impl SseDecode for Vec<String> {
     }
 }
 
+impl SseDecode for Vec<crate::api::CatalogItem> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::CatalogItem>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::LibraryItem> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -775,6 +1171,28 @@ impl SseDecode for Option<crate::api::ConfirmPrompt> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::api::ConfirmPrompt>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::DownloadEvent> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::DownloadEvent>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::DownloadedFile> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::DownloadedFile>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -878,18 +1296,26 @@ fn pde_ffi_dispatcher_primary_impl(
 ) {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        1 => wire__crate__api__cancel_job_impl(port, ptr, rust_vec_len, data_len),
-        2 => wire__crate__api__confirm_wipe_impl(port, ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__delete_library_image_impl(port, ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__discard_interrupted_job_impl(port, ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__init_core_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__interrupted_job_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__job_events_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__latest_job_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__probe_usb_impl(port, ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__resume_flash_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__start_multiboot_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__start_raw_flash_impl(port, ptr, rust_vec_len, data_len),
+        1 => wire__crate__api__cancel_download_impl(port, ptr, rust_vec_len, data_len),
+        2 => wire__crate__api__cancel_job_impl(port, ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__catalog_impl(port, ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__confirm_wipe_impl(port, ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__delete_download_impl(port, ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__delete_library_image_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__discard_interrupted_job_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__download_events_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__downloaded_ventoy_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__init_core_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__interrupted_job_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__job_events_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__latest_download_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__latest_job_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__probe_usb_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__resume_flash_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__start_catalog_download_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__start_multiboot_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__start_raw_flash_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__start_ventoy_download_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -902,7 +1328,7 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        13 => wire__crate__api__ventoy_release_impl(ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__ventoy_release_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -924,6 +1350,51 @@ impl flutter_rust_bridge::IntoDart for crate::api::ApiError {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::ApiError {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::ApiError> for crate::api::ApiError {
     fn into_into_dart(self) -> crate::api::ApiError {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::CatalogItem {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
+            self.version.into_into_dart().into_dart(),
+            self.kind.into_into_dart().into_dart(),
+            self.summary.into_into_dart().into_dart(),
+            self.file_name.into_into_dart().into_dart(),
+            self.size_bytes.into_into_dart().into_dart(),
+            self.capture_page.into_into_dart().into_dart(),
+            self.allows_raw.into_into_dart().into_dart(),
+            self.allows_multiboot.into_into_dart().into_dart(),
+            self.license.into_into_dart().into_dart(),
+            self.homepage.into_into_dart().into_dart(),
+            self.downloaded.into_into_dart().into_dart(),
+            self.partial_bytes.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::CatalogItem {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::CatalogItem> for crate::api::CatalogItem {
+    fn into_into_dart(self) -> crate::api::CatalogItem {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::CatalogKind {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Linux => 0.into_dart(),
+            Self::Rescue => 1.into_dart(),
+            Self::Windows => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::CatalogKind {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::CatalogKind> for crate::api::CatalogKind {
+    fn into_into_dart(self) -> crate::api::CatalogKind {
         self
     }
 }
@@ -972,6 +1443,67 @@ impl flutter_rust_bridge::IntoDart for crate::api::DeviceReport {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::DeviceReport {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::DeviceReport> for crate::api::DeviceReport {
     fn into_into_dart(self) -> crate::api::DeviceReport {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::DownloadEvent {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.download_id.into_into_dart().into_dart(),
+            self.state.into_into_dart().into_dart(),
+            self.progress.into_into_dart().into_dart(),
+            self.bytes_done.into_into_dart().into_dart(),
+            self.bytes_total.into_into_dart().into_dart(),
+            self.speed_bps.into_into_dart().into_dart(),
+            self.eta_s.into_into_dart().into_dart(),
+            self.message.into_into_dart().into_dart(),
+            self.error.into_into_dart().into_dart(),
+            self.file.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::DownloadEvent {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::DownloadEvent> for crate::api::DownloadEvent {
+    fn into_into_dart(self) -> crate::api::DownloadEvent {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::DownloadState {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Starting => 0.into_dart(),
+            Self::Downloading => 1.into_dart(),
+            Self::Verifying => 2.into_dart(),
+            Self::Done => 3.into_dart(),
+            Self::Failed => 4.into_dart(),
+            Self::Cancelled => 5.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::DownloadState {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::DownloadState> for crate::api::DownloadState {
+    fn into_into_dart(self) -> crate::api::DownloadState {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::DownloadedFile {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.name.into_into_dart().into_dart(),
+            self.uri.into_into_dart().into_dart(),
+            self.bytes.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::DownloadedFile {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::DownloadedFile> for crate::api::DownloadedFile {
+    fn into_into_dart(self) -> crate::api::DownloadedFile {
         self
     }
 }
@@ -1103,6 +1635,15 @@ impl SseEncode for flutter_rust_bridge::for_generated::anyhow::Error {
     }
 }
 
+impl SseEncode
+    for StreamSink<crate::api::DownloadEvent, flutter_rust_bridge::for_generated::SseCodec>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        unimplemented!("")
+    }
+}
+
 impl SseEncode for StreamSink<crate::api::JobEvent, flutter_rust_bridge::for_generated::SseCodec> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -1131,6 +1672,43 @@ impl SseEncode for bool {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         serializer.cursor.write_u8(self as _).unwrap();
+    }
+}
+
+impl SseEncode for crate::api::CatalogItem {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.version, serializer);
+        <crate::api::CatalogKind>::sse_encode(self.kind, serializer);
+        <String>::sse_encode(self.summary, serializer);
+        <Option<String>>::sse_encode(self.file_name, serializer);
+        <Option<i64>>::sse_encode(self.size_bytes, serializer);
+        <Option<String>>::sse_encode(self.capture_page, serializer);
+        <bool>::sse_encode(self.allows_raw, serializer);
+        <bool>::sse_encode(self.allows_multiboot, serializer);
+        <String>::sse_encode(self.license, serializer);
+        <String>::sse_encode(self.homepage, serializer);
+        <Option<crate::api::DownloadedFile>>::sse_encode(self.downloaded, serializer);
+        <Option<i64>>::sse_encode(self.partial_bytes, serializer);
+    }
+}
+
+impl SseEncode for crate::api::CatalogKind {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::CatalogKind::Linux => 0,
+                crate::api::CatalogKind::Rescue => 1,
+                crate::api::CatalogKind::Windows => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 
@@ -1163,6 +1741,51 @@ impl SseEncode for crate::api::DeviceReport {
         <Option<crate::api::Library>>::sse_encode(self.multiboot, serializer);
         <Option<String>>::sse_encode(self.library_problem, serializer);
         <Option<String>>::sse_encode(self.multiboot_unsupported, serializer);
+    }
+}
+
+impl SseEncode for crate::api::DownloadEvent {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.download_id, serializer);
+        <crate::api::DownloadState>::sse_encode(self.state, serializer);
+        <f64>::sse_encode(self.progress, serializer);
+        <i64>::sse_encode(self.bytes_done, serializer);
+        <i64>::sse_encode(self.bytes_total, serializer);
+        <i64>::sse_encode(self.speed_bps, serializer);
+        <Option<i64>>::sse_encode(self.eta_s, serializer);
+        <Option<String>>::sse_encode(self.message, serializer);
+        <Option<crate::api::ApiError>>::sse_encode(self.error, serializer);
+        <Option<crate::api::DownloadedFile>>::sse_encode(self.file, serializer);
+    }
+}
+
+impl SseEncode for crate::api::DownloadState {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::DownloadState::Starting => 0,
+                crate::api::DownloadState::Downloading => 1,
+                crate::api::DownloadState::Verifying => 2,
+                crate::api::DownloadState::Done => 3,
+                crate::api::DownloadState::Failed => 4,
+                crate::api::DownloadState::Cancelled => 5,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::DownloadedFile {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.uri, serializer);
+        <i64>::sse_encode(self.bytes, serializer);
     }
 }
 
@@ -1268,6 +1891,16 @@ impl SseEncode for Vec<String> {
     }
 }
 
+impl SseEncode for Vec<crate::api::CatalogItem> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::CatalogItem>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::LibraryItem> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -1314,6 +1947,26 @@ impl SseEncode for Option<crate::api::ConfirmPrompt> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::ConfirmPrompt>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::DownloadEvent> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::DownloadEvent>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::DownloadedFile> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::DownloadedFile>::sse_encode(value, serializer);
         }
     }
 }

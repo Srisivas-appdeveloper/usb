@@ -6,6 +6,7 @@ import '../plan/plan_sentence.dart';
 import '../platform/platform_bridge.dart';
 import '../state/app_scope.dart';
 import '../state/device_controller.dart';
+import '../state/download_controller.dart';
 import '../state/flash_controller.dart';
 import '../theme.dart';
 import '../widgets/notice.dart';
@@ -13,6 +14,7 @@ import '../widgets/plan_sentence_view.dart';
 import '../widgets/screen_label.dart';
 import '../widgets/sentence_token.dart';
 import '../widgets/usb_stick.dart';
+import 'catalog_screen.dart';
 import 'plan_sheets.dart';
 
 /// The start screen: the plan as a sentence, the drive as an object, and
@@ -25,9 +27,10 @@ class HomeScreen extends StatelessWidget {
     final scope = AppScope.of(context);
     final devices = scope.devices;
     final flash = scope.flash;
+    final downloads = scope.downloads;
 
     return ListenableBuilder(
-      listenable: Listenable.merge([devices, flash]),
+      listenable: Listenable.merge([devices, flash, downloads]),
       builder: (context, _) {
         final interrupted = flash.interrupted;
         final report = devices.report;
@@ -42,12 +45,22 @@ class HomeScreen extends StatelessWidget {
         // Setting a drive up as a multiboot drive needs the Ventoy file.
         final needsVentoy =
             mode == PlanMode.multiboot && target != null && library == null;
+        // A catalog image may be limited to one way of writing it.
+        final image = flash.image;
+        final modeRefused =
+            image != null &&
+            interrupted == null &&
+            !(mode == PlanMode.raw ? image.allowsRaw : image.allowsMultiboot);
+        final ventoyOnPhone = downloads.ventoy;
         final ready =
             flash.image != null &&
             target != null &&
+            !modeRefused &&
             !flash.starting &&
             !devices.checking &&
-            (!needsVentoy || flash.ventoyArchive != null);
+            (!needsVentoy ||
+                flash.ventoyArchive != null ||
+                ventoyOnPhone != null);
 
         // The remembered parts of an interrupted flash stand in, outlined,
         // until the user has chosen the image and drive again.
@@ -105,10 +118,36 @@ class HomeScreen extends StatelessWidget {
                     const SizedBox(height: 16),
                     _VentoyNeeded(
                       flash: flash,
+                      downloads: downloads,
                       holdsImages:
                           report?.multibootUnsupported != null ||
                           report?.libraryProblem != null,
                     ),
+                  ],
+                  if (modeRefused) ...[
+                    const SizedBox(height: 16),
+                    Notice(
+                      tone: NoticeTone.warning,
+                      icon: Icons.warning_amber,
+                      title: mode == PlanMode.raw
+                          ? '${image.name} cannot be written as a single '
+                                'bootable drive'
+                          : '${image.name} cannot be copied onto a '
+                                'multiboot drive',
+                      body: mode == PlanMode.raw
+                          ? 'Change the kind of drive to a multiboot drive.'
+                          : 'Change the kind of drive to a single bootable '
+                                'drive.',
+                    ),
+                  ],
+                  // A download in progress, or one that failed, is shown
+                  // here too; a finished one is found in the catalog.
+                  if (downloads.downloadId != null &&
+                      !downloads.ventoyActive &&
+                      (downloads.busy ||
+                          downloads.event?.state == DownloadState.failed)) ...[
+                    const SizedBox(height: 16),
+                    DownloadStatus(downloads: downloads),
                   ],
                   if (interrupted != null) ...[
                     const SizedBox(height: 16),
@@ -167,10 +206,25 @@ class HomeScreen extends StatelessWidget {
                   ),
                 FilledButton.icon(
                   onPressed: ready
-                      ? () => flash.start(
-                          target.deviceId,
-                          driveIsMultiboot: library != null,
-                        )
+                      ? () {
+                          // The downloaded Ventoy release is used unless
+                          // the user chose a file of their own.
+                          if (needsVentoy &&
+                              flash.ventoyArchive == null &&
+                              ventoyOnPhone != null) {
+                            flash.useVentoyArchive(
+                              PickedImage(
+                                uri: ventoyOnPhone.uri,
+                                name: ventoyOnPhone.name,
+                                sizeBytes: ventoyOnPhone.bytes,
+                              ),
+                            );
+                          }
+                          flash.start(
+                            target.deviceId,
+                            driveIsMultiboot: library != null,
+                          );
+                        }
                       : null,
                   icon: flash.starting
                       ? const SizedBox.square(
@@ -418,9 +472,14 @@ class _StickBody extends StatelessWidget {
 /// that images can be added to: asks for the Ventoy release file the drive
 /// will be set up with.
 class _VentoyNeeded extends StatelessWidget {
-  const _VentoyNeeded({required this.flash, required this.holdsImages});
+  const _VentoyNeeded({
+    required this.flash,
+    required this.downloads,
+    required this.holdsImages,
+  });
 
   final FlashController flash;
+  final DownloadController downloads;
 
   /// Whether the drive already is a multiboot drive, of a kind whose images
   /// cannot be managed here. Setting it up would lose them.
@@ -432,6 +491,7 @@ class _VentoyNeeded extends StatelessWidget {
     final scheme = theme.colorScheme;
     final release = flash.core.ventoyRelease();
     final chosen = flash.ventoyArchive;
+    final onPhone = downloads.ventoy;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -452,19 +512,42 @@ class _VentoyNeeded extends StatelessWidget {
           Text(
             holdsImages
                 ? 'Images cannot be added to this drive as it is. Setting it '
-                      'up again erases every image on it. To do that, '
-                      'download the file below from Ventoy\'s releases page '
-                      'on GitHub and choose it here. It is checked before it '
-                      'is used.'
-                : 'Download the file below from Ventoy\'s releases page on '
-                      'GitHub, then choose it here. It is checked before it '
-                      'is used. Setting the drive up erases it.',
+                      'up again erases every image on it. That needs the '
+                      'file below, from Ventoy\'s releases page on GitHub. '
+                      'It is checked before it is used.'
+                : 'Setting the drive up needs the file below, from '
+                      'Ventoy\'s releases page on GitHub. It is checked '
+                      'before it is used. Setting the drive up erases it.',
             style: theme.textTheme.bodyMedium,
           ),
           const SizedBox(height: 8),
           Text(release.fileName, style: factStyle(context)),
           const SizedBox(height: 12),
-          OutlinedButton.icon(
+          if (downloads.ventoyActive) ...[
+            DownloadStatus(downloads: downloads),
+            const SizedBox(height: 12),
+          ],
+          if (chosen == null && onPhone != null)
+            Row(
+              children: [
+                Icon(Icons.verified_outlined, color: scheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Downloaded and verified. It is on this phone.',
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            )
+          else if (chosen == null)
+            FilledButton.tonalIcon(
+              onPressed: downloads.busy ? null : downloads.downloadVentoy,
+              icon: const Icon(Icons.download),
+              label: Text('Download Ventoy ${release.version}'),
+            ),
+          const SizedBox(height: 4),
+          TextButton.icon(
             onPressed: flash.pickVentoyArchive,
             icon: Icon(chosen == null ? Icons.folder_open : Icons.check),
             label: Text(

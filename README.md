@@ -8,7 +8,7 @@ The specification is in [docs/spec.pdf](docs/spec.pdf).
 
 ## Status
 
-Milestones M1 to M3 of the spec are implemented:
+Milestones M1 to M4 of the spec are implemented:
 
 - **M1** — list USB mass-storage drives, ask for access, and have the Rust
   core identify the drive over SCSI (vendor, product, exact capacity, sector
@@ -20,8 +20,15 @@ Milestones M1 to M3 of the spec are implemented:
 - **M3** — make a Ventoy multiboot drive: MBR layout, exFAT data partition,
   Ventoy 1.1.18 boot images. Images are copied onto it as files, listed and
   deleted, without reformatting. Ventoy is not part of this repository or
-  the app: the user supplies the official release archive and the core
-  checks its SHA-256 before using it.
+  the app: the app downloads the official release archive, or the user
+  supplies it, and the core checks its SHA-256 before using it.
+- **M4** — download images in the app. A bundled catalog
+  (`data/catalog.json`) pins the SHA-256 of every file. Downloads run in
+  four parallel ranges, continue after the network drops or the app is
+  stopped, and are kept only if their SHA-256 matches. Windows 11 comes
+  from Microsoft's own download page: the app shows the page, takes the
+  link it hands out, and accepts the file only if its hash is one Microsoft
+  lists for the current release.
 
 What is tested, and how:
 
@@ -34,12 +41,20 @@ What is tested, and how:
 - In CI, with Linux's exFAT checker and driver as the judge: an image
   larger than 4 GiB, an image split across gaps, a drive filled to the last
   cluster, and drives made by Ventoy's own installer.
+- On a desktop, against a local server that drops connections, changes
+  files and refuses requests: the downloader.
+- In CI, in the Android VM over its real network: the app downloads a
+  catalog image and flashes it, and downloads Ventoy to set a drive up.
+- Weekly, `tools/check_catalog.py` asks the publishers' servers whether the
+  catalog still matches.
 
 **None of it has been confirmed on a phone with a real USB drive, or on a
-real computer's firmware.**
+real computer's firmware. The Windows 11 link capture has not been run
+against Microsoft's page at all: it needs a phone.**
 
-Not built yet: downloader and catalog (M4), wizard and laptop advisor (M5),
-on-device planner (M6), release hardening (M7). Multiboot drives are made
+Not built yet: wizard and laptop advisor (M5), on-device planner (M6),
+release hardening (M7). The catalog is the one bundled with the app; it is
+not refreshed over the network. Multiboot drives are made
 in MBR style only. A Ventoy drive made elsewhere in GPT style is recognised
 and reported as not supported yet: its images cannot be listed, added to or
 deleted, and it is only erased through the confirm-wipe screen.
@@ -51,11 +66,14 @@ deleted, and it is only erased through the confirm-wipe screen.
 | `core/crates/usbio` | `BlockDevice` trait, SCSI over USB Bulk-Only Transport, the `nusb` transport, the device safety rules |
 | `core/crates/disk` | MBR partition tables, exFAT (format, list, add, delete), and the sparse-file block device used by tests |
 | `core/crates/ventoy` | Ventoy release archive reader, drive layout, image library |
+| `core/crates/download` | Resumable HTTP downloads in parallel ranges, SHA-256 verification, the downloads folder |
+| `core/crates/catalog` | The bundled catalog and its rules, including which captured links are accepted |
+| `data/catalog.json` | The catalog: names, addresses, sizes and SHA-256 values |
 | `core/crates/jobs` | Job state machines: confirm gate, raw write and resume, multiboot setup and copy, read-back verify |
 | `core/crates/api` | flutter_rust_bridge surface, the only crate that knows about the bridge |
 | `app/lib` | Flutter UI; `app/lib/bridge` is generated |
-| `app/android` | Kotlin: USB permission and connection, foreground service, file picker |
-| `tools` | Policy and APK size checks, bridge regeneration, and `virtual-usb/`: the virtual machine tests |
+| `app/android` | Kotlin: USB permission and connection, flash service, download keeper, Microsoft link capture, file picker |
+| `tools` | Policy and APK size checks, bridge regeneration, the catalog checker, and `virtual-usb/`: the virtual machine tests |
 
 ## Safety rules enforced in Rust
 
@@ -67,6 +85,10 @@ deleted, and it is only erased through the confirm-wipe screen.
 - Every flash is read back and compared by SHA-256. An image copied to a
   multiboot drive becomes visible only after its read-back matches.
 - The Ventoy archive is used only if its SHA-256 equals the pinned value.
+- A download is kept only if its SHA-256 is one the catalog lists for it;
+  anything else is deleted. Downloads use https only.
+- A link captured from Microsoft's page is used only if it is an https
+  address of an `.iso` file on Microsoft's download servers.
 - Failures are typed, with a recovery hint. Nothing falls back silently.
 
 ## Building

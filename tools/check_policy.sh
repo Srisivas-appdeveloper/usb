@@ -27,7 +27,7 @@ if matches=$(grep -rnE 'jcenter\(\)|jitpack' app/android \
     fail "Gradle repository not accepted by F-Droid:"$'\n'"$matches"
 fi
 
-for crate in usbio disk jobs; do
+for crate in usbio disk ventoy download catalog jobs; do
     if grep -q 'flutter_rust_bridge' "core/crates/$crate/Cargo.toml" ||
         grep -rq --include='*.rs' --exclude='._*' 'flutter_rust_bridge' "core/crates/$crate/src"; then
         fail "core crate '$crate' depends on flutter_rust_bridge; only crates/api may"

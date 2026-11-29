@@ -1,0 +1,239 @@
+{
+  "schema": 1,
+  "updated": "2026-11-28",
+  "entries": [
+    {
+      "id": "ubuntu-desktop",
+      "name": "Ubuntu Desktop",
+      "version": "26.04.1 LTS",
+      "kind": "linux",
+      "summary": "A general-purpose desktop with five years of updates.",
+      "file_name": "ubuntu-26.04.1-desktop-amd64.iso",
+      "size_bytes": 6482409472,
+      "sha256": [
+        "601e30fbf5d97759367c632e2c33630665039b7e2158fd068403da3ccf1bda1f"
+      ],
+      "source": {
+        "type": "direct",
+        "urls": [
+          "https://releases.ubuntu.com/26.04.1/ubuntu-26.04.1-desktop-amd64.iso",
+          "https://old-releases.ubuntu.com/releases/26.04.1/ubuntu-26.04.1-desktop-amd64.iso"
+        ]
+      },
+      "modes": [
+        "raw",
+        "multiboot"
+      ],
+      "license": "Mostly free software; see ubuntu.com/legal",
+      "homepage": "https://ubuntu.com/download/desktop"
+    },
+    {
+      "id": "linux-mint-cinnamon",
+      "name": "Linux Mint Cinnamon",
+      "version": "22.3",
+      "kind": "linux",
+      "summary": "A familiar desktop for people coming from Windows.",
+      "file_name": "linuxmint-22.3-cinnamon-64bit.iso",
+      "size_bytes": 3091660800,
+      "sha256": [
+        "a081ab202cfda17f6924128dbd2de8b63518ac0531bcfe3f1a1b88097c459bd4"
+      ],
+      "source": {
+        "type": "direct",
+        "urls": [
+          "https://mirrors.kernel.org/linuxmint/stable/22.3/linuxmint-22.3-cinnamon-64bit.iso",
+          "https://mirrors.edge.kernel.org/linuxmint/stable/22.3/linuxmint-22.3-cinnamon-64bit.iso"
+        ]
+      },
+      "modes": [
+        "raw",
+        "multiboot"
+      ],
+      "license": "Mostly free software; see linuxmint.com",
+      "homepage": "https://linuxmint.com/download.php"
+    },
+    {
+      "id": "fedora-workstation",
+      "name": "Fedora Workstation",
+      "version": "45",
+      "kind": "linux",
+      "summary": "A current GNOME desktop with recent software.",
+      "file_name": "Fedora-Workstation-Live-45-1.4.x86_64.iso",
+      "size_bytes": 2925092864,
+      "sha256": [
+        "68338c6bfe4f0d64151f2e47efe9f44a8855ad05b460e56b844fb3fa2c9a3beb"
+      ],
+      "source": {
+        "type": "direct",
+        "urls": [
+          "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Workstation/x86_64/iso/Fedora-Workstation-Live-45-1.4.x86_64.iso",
+          "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Workstation/x86_64/iso/Fedora-Workstation-Live-45-1.4.x86_64.iso"
+        ]
+      },
+      "modes": [
+        "raw",
+        "multiboot"
+      ],
+      "license": "Free software; see fedoraproject.org",
+      "homepage": "https://fedoraproject.org/workstation/download"
+    },
+    {
+      "id": "debian-netinst",
+      "name": "Debian",
+      "version": "13.8 network installer",
+      "kind": "linux",
+      "summary": "A small installer that fetches the system over the network.",
+      "file_name": "debian-13.8.0-amd64-netinst.iso",
+      "size_bytes": 794820608,
+      "sha256": [
+        "3770c7a54890f7574a68a8b402e553806a81d6bccfb379554caad3a9a857931e"
+      ],
+      "source": {
+        "type": "direct",
+        "urls": [
+          "https://cdimage.debian.org/debian-cd/13.8.0/amd64/iso-cd/debian-13.8.0-amd64-netinst.iso",
+          "https://cdimage.debian.org/cdimage/archive/13.8.0/amd64/iso-cd/debian-13.8.0-amd64-netinst.iso"
+        ]
+      },
+      "modes": [
+        "raw",
+        "multiboot"
+      ],
+      "license": "Free software; see debian.org/legal",
+      "homepage": "https://www.debian.org/distrib/netinst"
+    },
+    {
+      "id": "alpine-standard",
+      "name": "Alpine Linux",
+      "version": "3.24.4 standard",
+      "kind": "linux",
+      "summary": "A very small system for servers and repairs.",
+      "file_name": "alpine-standard-3.24.4-x86_64.iso",
+      "size_bytes": 370147328,
+      "sha256": [
+        "92e3e4e4c6b8e265a889278de2a633c0f1456ca52820952666ecb395c3d23582"
+      ],
+      "source": {
+        "type": "direct",
+        "urls": [
+          "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-standard-3.24.4-x86_64.iso"
+        ]
+      },
+      "modes": [
+        "raw",
+        "multiboot"
+      ],
+      "license": "Free software; see alpinelinux.org",
+      "homepage": "https://alpinelinux.org/downloads/"
+    },
+    {
+      "id": "systemrescue",
+      "name": "SystemRescue",
+      "version": "13.03",
+      "kind": "rescue",
+      "summary": "Tools to repair a system and recover data.",
+      "file_name": "systemrescue-13.03-amd64.iso",
+      "size_bytes": 1434386432,
+      "sha256": [
+        "b71b98ba6b92145524cb1a72206b9888a59861ad6fb05d127faf618ca0136891"
+      ],
+      "source": {
+        "type": "direct",
+        "urls": [
+          "https://fastly-cdn.system-rescue.org/releases/13.03/systemrescue-13.03-amd64.iso"
+        ]
+      },
+      "modes": [
+        "raw",
+        "multiboot"
+      ],
+      "license": "Free software; see system-rescue.org",
+      "homepage": "https://www.system-rescue.org/Download/"
+    },
+    {
+      "id": "netboot-xyz",
+      "name": "netboot.xyz",
+      "version": "3.0.3",
+      "kind": "rescue",
+      "summary": "Starts installers and tools over the network. Needs a wired connection.",
+      "file_name": "netboot.xyz.img",
+      "size_bytes": 2097152,
+      "sha256": [
+        "bcb1f30942a2d5f2a81326fd6c585a0687578a49c33d3713dff951c777c27885"
+      ],
+      "source": {
+        "type": "direct",
+        "urls": [
+          "https://github.com/netbootxyz/netboot.xyz/releases/download/3.0.3/netboot.xyz.img"
+        ]
+      },
+      "modes": [
+        "raw"
+      ],
+      "license": "Apache-2.0",
+      "homepage": "https://netboot.xyz/"
+    },
+    {
+      "id": "windows-11",
+      "name": "Windows 11",
+      "version": "26H2",
+      "kind": "windows",
+      "summary": "The official image, from Microsoft's own download page.",
+      "file_name": null,
+      "size_bytes": null,
+      "sha256": [
+        "a75ae3f36cb9ffffedcb2d7ded9cef83ffb710eb1376610d2220684d987cb9a5",
+        "fe219a43a408534fb79b170925e750289de0d80ca52d297b0977dcf5e71b6d87",
+        "9c616600b6845dbd24eb705e35d0eec4311d0f6a88a35cb2b134fa487244796a",
+        "c03816abf43f868381c3aaf9940e8fb33cb54d244a88e182bfbd1f887f1d74c9",
+        "193bbde65ec84e298a1c798959489c8375ed501cf973c6d37fa52bb22ee8d43b",
+        "40be4f83598455d8606d442b740aa2942740bc9f6104adc5d7320651d61dcbc0",
+        "7e3f373bd3c2321b5d5125dfcf718dfbf1a0abc50a267118669951890df98a5d",
+        "bd4307df32bc8af33b39ccecb1174aeb345386630f89a2b86c7a4e36b55ea650",
+        "9828703784880421e6602504dfd99064e4cb739cc9b20aba22e3934372a14f9a",
+        "83231bcd4c509cfa51eb9a79056c6f1ca40df09110267832e780a881b9ee8f9e",
+        "2cd0558801f831d0315897ba5c989b9a8192bc975f4e8d5f0c4e51ea0817196b",
+        "32b9d11b13e1a200ed7c08d2e495c4b57c6b38150c8dfc679c5e80bc7a5f8767",
+        "f32e5538ee3f73206294378109501c9e2e2da78dcde66c43f4610b18ceebc0a7",
+        "aa515279f02fb2b425eff341f0a1f158d61288c72cca5f9d87b79b5a23f7f918",
+        "6458f3c2458790e0d78436574894f39b455924e83937e7c166d656730c441d29",
+        "3874fb17b092e6470d5b5f0175bbb69b228619aba5da1612905f6960a2f9eaf6",
+        "614acd776e654b26255f0cfcfac509217e6f98b6fe949fa478ab5514a7697b5f",
+        "4a155cff6748f433b017761ff0b5b6029878ec6ef267674418d65e0fed7d0520",
+        "923ec1a2ec46ccbe607fc81beaf9753bfbb6fc62220b7b8bffd56e66f6de3a0c",
+        "ec4c80aa16c1910562ea8eea82b86ccf2012375e0492b180178bb605de308292",
+        "c66f9d4a83e334e528180534e13be58cac052e1621408b065bf242e2977a8769",
+        "91e8ed6ba3dbfab3cbe9977c5484572759d57ecbe8b25b7a9e208a4f1594ab7e",
+        "1802913b75b2cf54ab7ccc0a01426c6b5c94ba144a4777dbf37a67ceeb071b25",
+        "34b3fd033f10560f48366940768aea5ad5198407bec3e2eeb9bd730a80d39f26",
+        "0eadddd47a6d6d4524df40cbd9b779c32df222f7d2000de2b82a000ca9c5470f",
+        "d9ac87c1e9e47e0eb34eed443e5691c31781074e67608a51aee50d7c7039f684",
+        "62c0c3b067c9adac99ddbd8a98eef6c7a51d5ffccc3d97bd02daccf1d6dfedb9",
+        "f29eb5d997a7822ad8e7d6af2b9d23c9484ac86bdfd17f61cb287797cda66b13",
+        "3dd71e8f84bfdc0054e1c4383db2eac921d21952ac03b2231cb6e9610a2f7423",
+        "ed796f19c1b2fc0912f4bc3bfe854425c760fb08946d4ee88bc1c3fab1d1862b",
+        "4702a4052a3e2ecff5665f84e766ef4cb4a660c712427a8ba083b121840e6d6a",
+        "aa646f5c7e9d2b78208154f21a8ec2a18e7b72998b6f2c022b5ffbbb305ebfa5",
+        "d0e4704500012acf3551b6c394503638d21c4f1e58b410e7f8fa5d8d61bf3b8b",
+        "127dcc66ed7c1a797863fd3573ef5f2f17bdecb72425e74b7aa5186f50fada4a",
+        "6be8412702b2c56099a98fd8fd058ffb869dc54035fc54a3bdfce99abb631faf",
+        "2c2c6889e47273690842f8867539d204d3814820e235c520bf63a6140d7cefe3",
+        "b795b52d598bf8fdea5975844731f4a50c5713876cefc513884354272b023af0",
+        "e951ab4ead95d45e00cdff6c9c05836f9499d3fd2fdeeae0e709549f12f9b5dc"
+      ],
+      "source": {
+        "type": "microsoft_page",
+        "page": "https://www.microsoft.com/software-download/windows11",
+        "hosts": [
+          "software.download.prss.microsoft.com",
+          "software-download.microsoft.com"
+        ]
+      },
+      "modes": [
+        "multiboot"
+      ],
+      "license": "Proprietary; a licence from Microsoft is needed to use it",
+      "homepage": "https://www.microsoft.com/software-download/windows11"
+    }
+  ]
+}

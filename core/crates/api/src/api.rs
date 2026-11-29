@@ -3,6 +3,8 @@ use std::os::fd::FromRawFd;
 use std::path::Path;
 use std::sync::OnceLock;
 
+use bootpilot_catalog::{self as catalog, Catalog};
+use bootpilot_download as download;
 use bootpilot_jobs as jobs;
 use bootpilot_jobs::flash::ImageSource;
 use bootpilot_jobs::multiboot::{self, LibraryState, VentoySource};
@@ -14,6 +16,16 @@ use flutter_rust_bridge::frb;
 use crate::frb_generated::StreamSink;
 
 static MANAGER: OnceLock<jobs::JobManager> = OnceLock::new();
+static DOWNLOADS: OnceLock<Downloads> = OnceLock::new();
+
+/// What the Ventoy archive is recorded as in the downloads folder.
+const VENTOY_ORIGIN: &str = "ventoy";
+
+struct Downloads {
+    manager: download::Manager,
+    store: download::Store,
+    catalog: Catalog,
+}
 
 /// A typed failure with a hint the UI shows as-is.
 #[derive(Debug, Clone)]
@@ -36,7 +48,41 @@ impl From<jobs::JobError> for ApiError {
     }
 }
 
+impl From<download::DownloadError> for ApiError {
+    fn from(error: download::DownloadError) -> Self {
+        ApiError {
+            code: error.code.as_str().to_string(),
+            detail: error.detail,
+            recoverable: error.recoverable,
+            hint: error.hint,
+        }
+    }
+}
+
+impl From<catalog::CatalogError> for ApiError {
+    fn from(error: catalog::CatalogError) -> Self {
+        let (code, hint) = match &error {
+            catalog::CatalogError::LinkRefused(_) => (
+                "LINK_REFUSED",
+                "Choose the image on Microsoft's page again. Only its own download link is \
+                 accepted.",
+            ),
+            _ => ("CATALOG_INVALID", "Update or reinstall BootPilot."),
+        };
+        ApiError::new(code, error.to_string(), false, hint)
+    }
+}
+
 impl ApiError {
+    fn storage(doing: &str, error: &std::io::Error) -> Self {
+        ApiError::new(
+            "PHONE_STORAGE_IO",
+            format!("{doing}: {error}"),
+            false,
+            "Check that the phone has free storage and try again.",
+        )
+    }
+
     fn new(code: &str, detail: impl Into<String>, recoverable: bool, hint: &str) -> Self {
         ApiError {
             code: code.to_string(),
@@ -300,8 +346,20 @@ fn open_image(fd: i32) -> Result<Box<dyn ImageSource>, ApiError> {
 }
 
 /// Sets the directory holding the resumable job record. Call once at start.
-pub fn init_core(state_dir: String) -> Result<(), ApiError> {
+pub fn init_core(state_dir: String, downloads_dir: String) -> Result<(), ApiError> {
     MANAGER.get_or_init(|| jobs::JobManager::new(Path::new(&state_dir)));
+    if DOWNLOADS.get().is_none() {
+        let store = download::Store::new(Path::new(&downloads_dir));
+        store
+            .prepare()
+            .map_err(|error| ApiError::storage("creating the downloads folder", &error))?;
+        let catalog = Catalog::bundled()?;
+        DOWNLOADS.get_or_init(|| Downloads {
+            manager: download::Manager::new(download::Options::default()),
+            store,
+            catalog,
+        });
+    }
     Ok(())
 }
 
@@ -447,4 +505,300 @@ pub fn interrupted_job() -> Result<Option<InterruptedJob>, ApiError> {
 
 pub fn discard_interrupted_job() -> Result<(), ApiError> {
     Ok(manager()?.discard_interrupted()?)
+}
+
+// --- Catalog and downloads ---------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatalogKind {
+    Linux,
+    Rescue,
+    Windows,
+}
+
+/// A verified file in the phone's downloads folder.
+#[derive(Debug, Clone)]
+pub struct DownloadedFile {
+    pub name: String,
+    /// Where the file is, as a `file://` address the platform can open.
+    pub uri: String,
+    pub bytes: i64,
+}
+
+/// One image the app can download.
+#[derive(Debug, Clone)]
+pub struct CatalogItem {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub kind: CatalogKind,
+    pub summary: String,
+    /// The name the download is kept under. `None` when it is only known
+    /// from the captured link.
+    pub file_name: Option<String>,
+    /// `None` when the size depends on the language chosen at the source.
+    pub size_bytes: Option<i64>,
+    /// Set when the download link has to be captured on this page first.
+    pub capture_page: Option<String>,
+    pub allows_raw: bool,
+    pub allows_multiboot: bool,
+    pub license: String,
+    pub homepage: String,
+    /// The file, if it has been downloaded already.
+    pub downloaded: Option<DownloadedFile>,
+    /// How much of an unfinished download is on the phone.
+    pub partial_bytes: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadState {
+    Starting,
+    Downloading,
+    Verifying,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone)]
+pub struct DownloadEvent {
+    pub download_id: String,
+    pub state: DownloadState,
+    /// Progress of the current state, from 0.0 to 1.0.
+    pub progress: f64,
+    pub bytes_done: i64,
+    /// Zero while the size is not known.
+    pub bytes_total: i64,
+    pub speed_bps: i64,
+    pub eta_s: Option<i64>,
+    pub message: Option<String>,
+    pub error: Option<ApiError>,
+    /// The verified file, once the download is done.
+    pub file: Option<DownloadedFile>,
+}
+
+fn downloads() -> Result<&'static Downloads, ApiError> {
+    DOWNLOADS.get().ok_or_else(|| {
+        ApiError::new(
+            "NOT_INITIALISED",
+            "init_core has not been called",
+            false,
+            "Restart the app.",
+        )
+    })
+}
+
+impl From<download::Stored> for DownloadedFile {
+    fn from(stored: download::Stored) -> Self {
+        DownloadedFile {
+            name: stored.file_name,
+            uri: format!("file://{}", stored.path.display()),
+            bytes: signed(stored.bytes),
+        }
+    }
+}
+
+impl Downloads {
+    fn stored(&self, file_name: &str) -> Option<DownloadedFile> {
+        self.store
+            .list()
+            .into_iter()
+            .find(|stored| stored.file_name == file_name)
+            .map(DownloadedFile::from)
+    }
+
+    fn event(&self, download_id: &str, event: &download::Event) -> DownloadEvent {
+        let state = match event.state {
+            download::State::Starting => DownloadState::Starting,
+            download::State::Downloading => DownloadState::Downloading,
+            download::State::Verifying => DownloadState::Verifying,
+            download::State::Done => DownloadState::Done,
+            download::State::Failed => DownloadState::Failed,
+            download::State::Cancelled => DownloadState::Cancelled,
+        };
+        DownloadEvent {
+            download_id: download_id.to_string(),
+            state,
+            progress: match (state, event.bytes_total) {
+                (DownloadState::Done, _) => 1.0,
+                (_, 0) => 0.0,
+                (_, total) => event.bytes_done as f64 / total as f64,
+            },
+            bytes_done: signed(event.bytes_done),
+            bytes_total: signed(event.bytes_total),
+            speed_bps: signed(event.speed_bps),
+            eta_s: event.eta_s.map(signed),
+            message: event.message.clone(),
+            error: event.error.clone().map(ApiError::from),
+            // The id of a download is the name of its file.
+            file: (state == DownloadState::Done)
+                .then(|| self.stored(download_id))
+                .flatten(),
+        }
+    }
+
+    /// Starts fetching `fetch` into the downloads folder and returns the
+    /// download's id.
+    fn start(&'static self, fetch: catalog::Fetch, origin: &str) -> Result<String, ApiError> {
+        let id = fetch.file_name.clone();
+        let request = download::Request {
+            urls: fetch.urls,
+            dest: self.store.path(&fetch.file_name),
+            accepted_sha256: fetch.sha256,
+            size: fetch.size_bytes,
+        };
+        let origin = origin.to_string();
+        let file_name = fetch.file_name;
+        self.manager.start(&id, request, move || {
+            // Without the record the file is not offered, and the next
+            // download of it replaces it: nothing unverified is used.
+            let _ = self.store.record(&file_name, &origin);
+        })?;
+        Ok(id)
+    }
+}
+
+/// The catalog of downloadable images, with what is on the phone already.
+pub fn catalog() -> Result<Vec<CatalogItem>, ApiError> {
+    let downloads = downloads()?;
+    let stored = downloads.store.list();
+    Ok(downloads
+        .catalog
+        .entries
+        .iter()
+        .map(|entry| CatalogItem {
+            id: entry.id.clone(),
+            name: entry.name.clone(),
+            version: entry.version.clone(),
+            kind: match entry.kind {
+                catalog::Kind::Linux => CatalogKind::Linux,
+                catalog::Kind::Rescue => CatalogKind::Rescue,
+                catalog::Kind::Windows => CatalogKind::Windows,
+            },
+            summary: entry.summary.clone(),
+            file_name: entry.file_name.clone(),
+            size_bytes: entry.size_bytes.map(signed),
+            capture_page: match &entry.source {
+                catalog::Source::MicrosoftPage { page, .. } => Some(page.clone()),
+                catalog::Source::Direct { .. } => None,
+            },
+            allows_raw: entry.allows(catalog::Mode::Raw),
+            allows_multiboot: entry.allows(catalog::Mode::Multiboot),
+            license: entry.license.clone(),
+            homepage: entry.homepage.clone(),
+            downloaded: stored
+                .iter()
+                .find(|stored| stored.origin == entry.id)
+                .cloned()
+                .map(DownloadedFile::from),
+            partial_bytes: entry
+                .file_name
+                .as_deref()
+                .and_then(|name| downloads.store.partial(name))
+                .map(|partial| signed(partial.bytes_done)),
+        })
+        .collect())
+}
+
+/// Starts downloading a catalog entry and returns the download's id. An
+/// entry with a capture page needs the link captured there; the core
+/// checks that it points to the publisher's own download server.
+pub fn start_catalog_download(
+    entry_id: String,
+    captured_link: Option<String>,
+) -> Result<String, ApiError> {
+    let downloads = downloads()?;
+    let entry = downloads.catalog.entry(&entry_id)?;
+    let fetch = match (entry.direct_fetch(), captured_link) {
+        (Some(fetch), None) => fetch,
+        (None, Some(link)) => entry.captured_fetch(&link)?,
+        (Some(_), Some(_)) => {
+            return Err(catalog::CatalogError::LinkRefused(
+                "this entry does not take a captured link".to_string(),
+            )
+            .into())
+        }
+        (None, None) => {
+            return Err(catalog::CatalogError::LinkRefused(
+                "this entry needs a link from its download page".to_string(),
+            )
+            .into())
+        }
+    };
+    downloads.start(fetch, &entry_id)
+}
+
+/// Starts downloading the pinned Ventoy release and returns the
+/// download's id.
+pub fn start_ventoy_download() -> Result<String, ApiError> {
+    downloads()?.start(
+        catalog::Fetch {
+            urls: vec![PINNED_RELEASE.url.to_string()],
+            file_name: PINNED_RELEASE.file_name.to_string(),
+            size_bytes: None,
+            sha256: vec![PINNED_RELEASE.sha256.to_string()],
+        },
+        VENTOY_ORIGIN,
+    )
+}
+
+/// The pinned Ventoy release, if it has been downloaded.
+pub fn downloaded_ventoy() -> Result<Option<DownloadedFile>, ApiError> {
+    Ok(downloads()?.stored(PINNED_RELEASE.file_name))
+}
+
+/// Streams the download's events, starting with its latest one.
+pub fn download_events(
+    download_id: String,
+    sink: StreamSink<DownloadEvent>,
+) -> Result<(), ApiError> {
+    let downloads = downloads()?;
+    let id = download_id.clone();
+    downloads.manager.subscribe(
+        &download_id,
+        Box::new(move |event| {
+            // A send only fails once the Dart side has stopped listening.
+            let _ = sink.add(downloads.event(&id, event));
+        }),
+    );
+    Ok(())
+}
+
+/// Stops a download and deletes what it fetched.
+pub fn cancel_download(download_id: String) -> Result<(), ApiError> {
+    downloads()?.manager.cancel(&download_id);
+    Ok(())
+}
+
+/// The latest event of the most recent download, for a UI that was
+/// restarted while the core kept downloading.
+pub fn latest_download() -> Result<Option<DownloadEvent>, ApiError> {
+    let downloads = downloads()?;
+    Ok(downloads
+        .manager
+        .latest()
+        .map(|(id, event)| downloads.event(&id, &event)))
+}
+
+/// Deletes a downloaded file, or the unfinished download of that name.
+pub fn delete_download(file_name: String) -> Result<(), ApiError> {
+    downloads()?
+        .store
+        .delete(&file_name)
+        .map_err(|error| ApiError::storage("deleting the download", &error))
+}
+
+/// The state of the most recent download for callers inside this crate
+/// that do not go through the bridge, such as the Android service.
+#[cfg(target_os = "android")]
+pub(crate) fn latest_download_event() -> Option<download::Event> {
+    Some(DOWNLOADS.get()?.manager.latest()?.1)
+}
+
+/// Stops the running download but keeps what it fetched.
+#[cfg(target_os = "android")]
+pub(crate) fn pause_downloads() {
+    if let Some(downloads) = DOWNLOADS.get() {
+        downloads.manager.pause();
+    }
 }
