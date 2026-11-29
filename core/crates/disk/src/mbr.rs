@@ -9,6 +9,8 @@ const SIGNATURE_OFFSET: usize = 510;
 
 pub const TYPE_NTFS_EXFAT: u8 = 0x07;
 pub const TYPE_EFI_SYSTEM: u8 = 0xEF;
+/// Marks a drive whose real partition table is a GUID partition table.
+pub const TYPE_GPT_PROTECTIVE: u8 = 0xEE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Partition {

@@ -54,6 +54,13 @@ impl EmulatedBlockDevice {
     }
 }
 
+/// Whether every byte is zero, compared a block at a time.
+pub fn is_zero(data: &[u8]) -> bool {
+    const ZEROS: [u8; 4096] = [0; 4096];
+    data.chunks(ZEROS.len())
+        .all(|chunk| chunk == &ZEROS[..chunk.len()])
+}
+
 fn io_error(error: std::io::Error) -> DeviceError {
     DeviceError::Io(error.to_string())
 }
@@ -71,6 +78,17 @@ impl BlockDevice for EmulatedBlockDevice {
 
     fn write_blocks(&mut self, lba: u64, data: &[u8]) -> Result<(), DeviceError> {
         check_range(&self.facts, lba, data.len())?;
+        // Zeros written over zeros change nothing, and leaving them out
+        // keeps the backing file sparse: a test can then copy a mostly
+        // empty image of many gigabytes without filling the disk.
+        if is_zero(data) {
+            let mut present = vec![0u8; data.len()];
+            self.seek_to(lba)?;
+            self.file.read_exact(&mut present).map_err(io_error)?;
+            if is_zero(&present) {
+                return Ok(());
+            }
+        }
         self.seek_to(lba)?;
         self.file.write_all(data).map_err(io_error)
     }
@@ -112,6 +130,19 @@ mod tests {
         let mut reopened = EmulatedBlockDevice::open(&path, facts(2048)).unwrap();
         reopened.read_blocks(10, &mut buf).unwrap();
         assert_eq!(buf, data);
+    }
+
+    #[test]
+    fn zeros_replace_what_was_there_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut device =
+            EmulatedBlockDevice::create(&dir.path().join("stick.img"), facts(8)).unwrap();
+        device.write_blocks(2, &[0xEEu8; 1024]).unwrap();
+        device.write_blocks(0, &[0u8; 4096]).unwrap();
+
+        let mut buf = vec![0xFFu8; 4096];
+        device.read_blocks(0, &mut buf).unwrap();
+        assert!(buf.iter().all(|&b| b == 0));
     }
 
     #[test]

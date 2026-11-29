@@ -31,14 +31,18 @@ What is tested, and how:
 - In CI, in virtual machines: the app in an Android VM writes a virtual USB
   drive, raw and as a multiboot drive, and the result is booted in a
   virtual PC in BIOS and UEFI mode.
+- In CI, with Linux's exFAT checker and driver as the judge: an image
+  larger than 4 GiB, an image split across gaps, a drive filled to the last
+  cluster, and drives made by Ventoy's own installer.
 
 **None of it has been confirmed on a phone with a real USB drive, or on a
 real computer's firmware.**
 
 Not built yet: downloader and catalog (M4), wizard and laptop advisor (M5),
 on-device planner (M6), release hardening (M7). Multiboot drives are made
-in MBR style only, and Ventoy drives made elsewhere in GPT style are not
-recognised.
+in MBR style only. A Ventoy drive made elsewhere in GPT style is recognised
+and reported as not supported yet: its images cannot be listed, added to or
+deleted, and it is only erased through the confirm-wipe screen.
 
 ## Layout
 

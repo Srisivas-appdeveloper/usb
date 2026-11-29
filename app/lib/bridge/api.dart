@@ -193,6 +193,10 @@ class DeviceReport {
   /// cannot be read; says why.
   final String? libraryProblem;
 
+  /// Set when the drive is a multiboot drive of a kind that is not
+  /// supported yet (made by Ventoy elsewhere in GPT style); says so.
+  final String? multibootUnsupported;
+
   const DeviceReport({
     required this.vendor,
     required this.product,
@@ -205,6 +209,7 @@ class DeviceReport {
     required this.warnings,
     this.multiboot,
     this.libraryProblem,
+    this.multibootUnsupported,
   });
 
   @override
@@ -219,7 +224,8 @@ class DeviceReport {
       blockedReason.hashCode ^
       warnings.hashCode ^
       multiboot.hashCode ^
-      libraryProblem.hashCode;
+      libraryProblem.hashCode ^
+      multibootUnsupported.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -236,7 +242,8 @@ class DeviceReport {
           blockedReason == other.blockedReason &&
           warnings == other.warnings &&
           multiboot == other.multiboot &&
-          libraryProblem == other.libraryProblem;
+          libraryProblem == other.libraryProblem &&
+          multibootUnsupported == other.multibootUnsupported;
 }
 
 enum FlashState {

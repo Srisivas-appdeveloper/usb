@@ -3,6 +3,7 @@
 
 pub mod emulated;
 pub mod exfat;
+pub mod gpt;
 pub mod mbr;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

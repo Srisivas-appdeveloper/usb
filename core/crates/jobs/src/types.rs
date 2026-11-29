@@ -45,6 +45,7 @@ pub enum ErrorCode {
     VerifyFailed,
     VentoyArchiveInvalid,
     NotVentoy,
+    VentoyGptUnsupported,
     FormatFailed,
     FilesystemError,
     NoSpace,
@@ -74,6 +75,7 @@ impl ErrorCode {
             ErrorCode::VerifyFailed => "VERIFY_FAILED",
             ErrorCode::VentoyArchiveInvalid => "VENTOY_ARCHIVE_INVALID",
             ErrorCode::NotVentoy => "NOT_VENTOY",
+            ErrorCode::VentoyGptUnsupported => "VENTOY_GPT_UNSUPPORTED",
             ErrorCode::FormatFailed => "FORMAT_FAILED",
             ErrorCode::FilesystemError => "FILESYSTEM_ERROR",
             ErrorCode::NoSpace => "NO_SPACE",
@@ -140,6 +142,10 @@ impl ErrorCode {
                  and choose the file exactly as downloaded."
             }
             ErrorCode::NotVentoy => "Set this drive up as a multiboot drive first. That erases it.",
+            ErrorCode::VentoyGptUnsupported => {
+                "Manage this drive's images on a computer for now. To use it here it has to \
+                 be set up again, which erases every image on it."
+            }
             ErrorCode::FormatFailed => {
                 "Unplug the drive, plug it back in and start again. If it keeps failing, the \
                  drive may be faulty."

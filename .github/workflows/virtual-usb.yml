@@ -5,6 +5,10 @@ name: Virtual USB drive tests
 # * "Boot a Ventoy stick made on the desktop" builds a multiboot stick with
 #   the core's own code and the real Ventoy release, then checks it from
 #   the outside and boots it in a virtual PC, in BIOS and in UEFI mode.
+# * "Stress the multiboot code" copies an image larger than 4 GiB, splits
+#   an image across gaps, fills a drive to the last cluster, and meets
+#   drives made by Ventoy's own installer. Linux's exFAT checker and driver
+#   judge every result.
 # * "Android VM" installs the app in an Android virtual machine with a
 #   virtual USB pen drive attached, drives the app's real UI, and then
 #   checks and boots the drive it produced. It runs once for a raw flash
@@ -53,8 +57,8 @@ jobs:
       - name: Make the stick with the core's own code
         working-directory: core
         run: |
-          cargo run --release --locked --example make_ventoy_stick -- \
-            ../stick.img 1024 ../ventoy-1.1.18-linux.tar.gz ../bootpilot-test.iso
+          cargo run --profile tools --locked --example ventoy_stick -- \
+            make ../stick.img 1024 ../ventoy-1.1.18-linux.tar.gz ../bootpilot-test.iso
       - name: Check the stick and boot it
         run: |
           tools/virtual-usb/check-ventoy-stick.sh \
@@ -65,6 +69,39 @@ jobs:
         with:
           name: ventoy-stick-outputs
           path: boot-outputs/
+
+  stress:
+    name: Stress the multiboot code (large, fragmented, full, foreign drives)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install QEMU
+        uses: etchdroid/qemu-kvm-action/setup@v2
+      - name: Install firmware, exFAT, partitioning and ISO tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ovmf socat exfatprogs parted \
+            grub-common grub-pc-bin grub-efi-amd64-bin xorriso mtools
+      - name: Download the pinned Ventoy release
+        run: |
+          curl -fL --retry 3 -o ventoy-1.1.18-linux.tar.gz "$VENTOY_URL"
+          echo "$VENTOY_SHA256  ventoy-1.1.18-linux.tar.gz" | sha256sum --check
+      - name: Build the test image and the stick tool
+        run: |
+          tools/virtual-usb/make-test-iso.sh bootpilot-test.iso 8 "$BOOT_MARKER"
+          cd core && cargo build --profile tools --locked --example ventoy_stick
+      - name: Run the stress checks
+        run: |
+          tools/virtual-usb/stress-ventoy-stick.sh \
+            core/target/tools/examples/ventoy_stick ventoy-1.1.18-linux.tar.gz \
+            stress-work bootpilot-test.iso "$BOOT_MARKER"
+      - name: Upload boot logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: stress-outputs
+          path: stress-work/boot/
 
   build:
     name: Build the app for the VM (x86_64)

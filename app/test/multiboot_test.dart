@@ -206,6 +206,51 @@ void main() {
     expect(find.text('On this drive'), findsNothing);
   });
 
+  testWidgets(
+    'a Ventoy drive made elsewhere in GPT style is not supported yet, and '
+    'is only erased through the wipe screen',
+    (tester) async {
+      core.nextReport = report(
+        multibootUnsupported:
+            'This drive was set up by Ventoy elsewhere in GPT style. That is '
+            'not supported yet: its images cannot be listed, added to or '
+            'deleted here.',
+      );
+      await pumpApp(tester);
+      await chooseMultiboot(tester);
+      await chooseImageAndCheckDrive(tester);
+
+      expect(find.text('Not supported yet'), findsOneWidget);
+      expect(
+        find.textContaining('would erase every image on it'),
+        findsOneWidget,
+      );
+      // It is not offered as a drive to add to, nor as an empty one.
+      expect(find.text('On this drive'), findsNothing);
+      expect(find.text('Add to drive'), findsNothing);
+      expect(find.text('This drive needs Ventoy 1.1.18'), findsNothing);
+      expect(
+        find.text('Starting this drive over needs Ventoy 1.1.18'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Setting it up again erases every image on it'),
+        findsOneWidget,
+      );
+      // Nothing can start until the user has fetched and chosen the file.
+      expect(primaryButton(tester).onPressed, isNull);
+      expect(core.calls, isEmpty);
+
+      platform.nextImage = ventoyArchive;
+      await tester.ensureVisible(find.text('Choose the Ventoy file'));
+      await tester.tap(find.text('Choose the Ventoy file'));
+      await tester.pumpAndSettle();
+      await tapPrimary(tester);
+      // A setup job: the core holds it at the wipe confirmation.
+      expect(core.calls, ['startMultiboot 41 42 ubuntu.iso setup']);
+    },
+  );
+
   testWidgets('the steps of setting a drive up are named as they happen', (
     tester,
   ) async {
