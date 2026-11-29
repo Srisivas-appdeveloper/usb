@@ -573,3 +573,302 @@ fn the_capacity_promised_before_formatting_is_what_a_new_volume_has() {
         assert_eq!(stick.open().free_bytes(), promised);
     }
 }
+
+// --- Damaged and hostile volumes -----------------------------------------
+//
+// A drive is untrusted input. Each of these volumes is wrong in a way that
+// once led to a panic, an endless loop, an absurd allocation or a write in
+// the wrong place; all of them must now end in a typed error.
+
+/// A small volume with one file, and the means to damage it.
+struct Damaged {
+    stick: Stick,
+    heap: u64,
+    cluster_sectors: u64,
+    root_cluster: u32,
+}
+
+impl Damaged {
+    fn new() -> Self {
+        let mut stick = Stick::formatted(8, 8);
+        stick.add("victim.iso", &[0x5A; 10_000]).unwrap();
+        let boot = stick.sectors(0, 1);
+        let field =
+            |offset: usize| u32::from_le_bytes(boot[offset..offset + 4].try_into().unwrap());
+        Damaged {
+            heap: u64::from(field(88)),
+            cluster_sectors: 1 << boot[109],
+            root_cluster: field(96),
+            stick,
+        }
+    }
+
+    /// The sector, from the start of the volume, where a cluster starts.
+    fn cluster(&self, cluster: u32) -> u64 {
+        self.heap + u64::from(cluster - 2) * self.cluster_sectors
+    }
+
+    /// Changes the top folder and makes the checksums of its files right
+    /// again, so that the change is believed.
+    fn edit_root(&mut self, change: impl FnOnce(&mut [u8])) {
+        let at = self.cluster(self.root_cluster);
+        let mut root = self.stick.sectors(at, self.cluster_sectors);
+        change(&mut root);
+        let mut offset = 0;
+        while offset + ENTRY_LEN <= root.len() && root[offset] != 0 {
+            let entries = 1 + usize::from(root[offset + 1]);
+            if root[offset] == ENTRY_FILE && offset + entries * ENTRY_LEN <= root.len() {
+                let sum = entry_set_checksum(&root[offset..offset + entries * ENTRY_LEN]);
+                root[offset + 2..offset + 4].copy_from_slice(&sum.to_le_bytes());
+                offset += entries * ENTRY_LEN;
+            } else {
+                offset += ENTRY_LEN;
+            }
+        }
+        self.stick.put(at, &root);
+    }
+
+    /// Changes the stream entry of the one file: where it says the file's
+    /// clusters are.
+    fn edit_file(&mut self, change: impl FnOnce(&mut [u8])) {
+        self.edit_root(|root| {
+            let file = root
+                .chunks(ENTRY_LEN)
+                .position(|entry| entry[0] == ENTRY_FILE)
+                .unwrap();
+            change(&mut root[(file + 1) * ENTRY_LEN..(file + 2) * ENTRY_LEN]);
+        });
+    }
+
+    /// Changes the boot sector and makes the boot region's checksum right
+    /// again.
+    fn edit_boot(&mut self, change: impl FnOnce(&mut [u8])) {
+        let mut boot = self.stick.sectors(0, 12);
+        change(&mut boot);
+        let sum = boot_checksum(&boot);
+        for chunk in boot[11 * SECTOR..].chunks_mut(4) {
+            chunk.copy_from_slice(&sum.to_le_bytes());
+        }
+        self.stick.put(0, &boot);
+    }
+
+    /// Deleting the file must fail with `Corrupt` and change nothing.
+    fn assert_delete_refused(&mut self) {
+        let before = self.stick.sectors(0, self.stick.region.sectors);
+        let mut volume = self.stick.open();
+        let result = volume.delete(&mut self.stick.device, "victim.iso");
+        assert!(matches!(result, Err(ExfatError::Corrupt(_))), "{result:?}");
+        assert!(
+            before == self.stick.sectors(0, self.stick.region.sectors),
+            "the refused delete changed the volume"
+        );
+    }
+}
+
+impl Stick {
+    /// Sectors of the volume, counted from its start.
+    fn sectors(&mut self, at: u64, count: u64) -> Vec<u8> {
+        let mut data = vec![0u8; count as usize * SECTOR];
+        self.device
+            .read_blocks(self.region.start_lba + at, &mut data)
+            .unwrap();
+        data
+    }
+
+    fn put(&mut self, at: u64, data: &[u8]) {
+        self.device
+            .write_blocks(self.region.start_lba + at, data)
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_size_at_the_top_of_the_range_is_refused_for_lack_of_space() {
+    let mut stick = Stick::formatted(8, 8);
+    let volume = stick.open();
+    for size in [u64::MAX, u64::MAX - 4095, 1 << 63] {
+        assert!(matches!(
+            volume.allocate(&mut stick.device, "huge.iso", size),
+            Err(ExfatError::NoSpace { .. })
+        ));
+    }
+}
+
+#[test]
+fn a_file_recorded_with_impossible_clusters_is_not_deleted() {
+    // Starting before the first cluster, past the last one, and running
+    // off the end of the volume.
+    let cluster_count = {
+        let mut damaged = Damaged::new();
+        u32::from_le_bytes(damaged.stick.sectors(0, 1)[92..96].try_into().unwrap())
+    };
+    for first in [1, cluster_count + 2, cluster_count + 1, u32::MAX] {
+        let mut damaged = Damaged::new();
+        damaged.edit_file(|stream| stream[20..24].copy_from_slice(&first.to_le_bytes()));
+        damaged.assert_delete_refused();
+    }
+    // Larger than the volume, by a little and by as much as the field
+    // holds.
+    for size in [9u64 << 20, u64::MAX] {
+        let mut damaged = Damaged::new();
+        damaged.edit_file(|stream| stream[24..32].copy_from_slice(&size.to_le_bytes()));
+        damaged.assert_delete_refused();
+    }
+}
+
+#[test]
+fn a_file_that_claims_the_volumes_own_clusters_is_not_deleted() {
+    // Deleting it would mark the top folder as free space, and the next
+    // image added would be written over it.
+    let mut damaged = Damaged::new();
+    let root = damaged.root_cluster;
+    damaged.edit_file(|stream| stream[20..24].copy_from_slice(&root.to_le_bytes()));
+    damaged.assert_delete_refused();
+
+    // The same through a file whose clusters merely run into it.
+    let mut damaged = Damaged::new();
+    damaged.edit_file(|stream| {
+        stream[20..24].copy_from_slice(&(root - 1).to_le_bytes());
+        stream[24..32].copy_from_slice(&(3u64 * 4096).to_le_bytes());
+    });
+    damaged.assert_delete_refused();
+}
+
+#[test]
+fn a_cluster_chain_that_loops_ends_in_an_error_not_in_a_hang() {
+    let mut damaged = Damaged::new();
+    let first = damaged.root_cluster + 1;
+    // The file says it is chained through the FAT and as large as the
+    // field allows; its first cluster's FAT entry points at itself.
+    damaged.edit_file(|stream| {
+        stream[1] &= !FLAG_NO_FAT_CHAIN_FOR_TESTS;
+        stream[20..24].copy_from_slice(&first.to_le_bytes());
+        stream[24..32].copy_from_slice(&(7u64 << 20).to_le_bytes());
+    });
+    let fat = u64::from(u32::from_le_bytes(
+        damaged.stick.sectors(0, 1)[80..84].try_into().unwrap(),
+    ));
+    let mut sector = damaged.stick.sectors(fat, 1);
+    sector[first as usize * 4..first as usize * 4 + 4].copy_from_slice(&first.to_le_bytes());
+    damaged.stick.put(fat, &sector);
+    damaged.assert_delete_refused();
+
+    // And the top folder itself, looping.
+    let mut damaged = Damaged::new();
+    let root = damaged.root_cluster as usize;
+    let mut sector = damaged.stick.sectors(fat, 1);
+    sector[root * 4..root * 4 + 4].copy_from_slice(&(root as u32).to_le_bytes());
+    damaged.stick.put(fat, &sector);
+    let opened = Volume::open(&mut damaged.stick.device, damaged.stick.region);
+    assert!(matches!(opened, Err(ExfatError::Corrupt(_))));
+}
+
+/// The stream entry flag that says a file's clusters are consecutive.
+const FLAG_NO_FAT_CHAIN_FOR_TESTS: u8 = 0x02;
+
+#[test]
+fn an_allocation_bitmap_that_frees_the_volumes_own_clusters_is_refused() {
+    let mut damaged = Damaged::new();
+    // Cluster 2 holds the bitmap itself; its first byte covers clusters
+    // 2 to 9, the volume's own among them.
+    let at = damaged.cluster(2);
+    let mut sector = damaged.stick.sectors(at, 1);
+    sector[0] = 0;
+    damaged.stick.put(at, &sector);
+    let opened = Volume::open(&mut damaged.stick.device, damaged.stick.region);
+    assert!(
+        matches!(&opened, Err(ExfatError::Corrupt(why)) if why.contains("own clusters")),
+        "{:?}",
+        opened.err()
+    );
+}
+
+#[test]
+fn an_allocation_bitmap_that_claims_to_be_enormous_is_read_only_as_far_as_needed() {
+    let mut damaged = Damaged::new();
+    damaged.edit_root(|root| {
+        let bitmap = root
+            .chunks(ENTRY_LEN)
+            .position(|entry| entry[0] == ENTRY_BITMAP)
+            .unwrap();
+        root[bitmap * ENTRY_LEN + 24..bitmap * ENTRY_LEN + 32]
+            .copy_from_slice(&u64::MAX.to_le_bytes());
+    });
+    // The volume is still usable: the bitmap that matters is all there.
+    assert_eq!(damaged.stick.names(), ["victim.iso"]);
+}
+
+#[test]
+fn an_enormous_allocation_bitmap_on_a_looping_chain_is_refused() {
+    // Following such a chain for as long as the entry claims the bitmap
+    // to be would never end, and would use up all memory on the way.
+    let mut damaged = Damaged::new();
+    damaged.edit_root(|root| {
+        let bitmap = root
+            .chunks(ENTRY_LEN)
+            .position(|entry| entry[0] == ENTRY_BITMAP)
+            .unwrap();
+        root[bitmap * ENTRY_LEN + 24..bitmap * ENTRY_LEN + 32]
+            .copy_from_slice(&u64::MAX.to_le_bytes());
+    });
+    let fat = u64::from(u32::from_le_bytes(
+        damaged.stick.sectors(0, 1)[80..84].try_into().unwrap(),
+    ));
+    let mut sector = damaged.stick.sectors(fat, 1);
+    sector[8..12].copy_from_slice(&2u32.to_le_bytes());
+    damaged.stick.put(fat, &sector);
+    let opened = Volume::open(&mut damaged.stick.device, damaged.stick.region);
+    assert!(
+        matches!(opened, Err(ExfatError::Corrupt(_))),
+        "{:?}",
+        opened.err()
+    );
+}
+
+#[test]
+fn a_boot_sector_with_an_impossible_layout_is_refused() {
+    type Change = fn(&mut [u8]);
+    let changes: [Change; 5] = [
+        // More clusters than the partition has room for.
+        |boot| boot[92..96].copy_from_slice(&u32::MAX.to_le_bytes()),
+        // No clusters at all.
+        |boot| boot[92..96].copy_from_slice(&0u32.to_le_bytes()),
+        // The clusters start inside the FAT.
+        |boot| {
+            let fat = u32::from_le_bytes(boot[80..84].try_into().unwrap());
+            boot[88..92].copy_from_slice(&(fat + 1).to_le_bytes());
+        },
+        // The FAT starts inside the boot region.
+        |boot| boot[80..84].copy_from_slice(&3u32.to_le_bytes()),
+        // The top folder is nowhere.
+        |boot| boot[96..100].copy_from_slice(&u32::MAX.to_le_bytes()),
+    ];
+    for change in changes {
+        let mut damaged = Damaged::new();
+        damaged.edit_boot(change);
+        let opened = Volume::open(&mut damaged.stick.device, damaged.stick.region);
+        assert!(
+            matches!(opened, Err(ExfatError::Corrupt(_))),
+            "{:?}",
+            opened.err()
+        );
+    }
+}
+
+#[test]
+fn a_volume_never_writes_outside_its_partition() {
+    // The boot sector is right for a partition of 8 MiB, but the partition
+    // table (the caller) says it is only 6 MiB: a volume that believed its
+    // own boot sector would write past the partition's end.
+    let mut stick = Stick::formatted(8, 8);
+    let smaller = Region {
+        start_lba: stick.region.start_lba,
+        sectors: 6 * MIB / SECTOR as u64,
+    };
+    let opened = Volume::open(&mut stick.device, smaller);
+    assert!(
+        matches!(opened, Err(ExfatError::Corrupt(_))),
+        "{:?}",
+        opened.err()
+    );
+}

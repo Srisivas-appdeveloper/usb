@@ -146,7 +146,10 @@ impl<T: BulkTransport> ScsiBotDevice<T> {
                 Err(DeviceError::Scsi { key, .. })
                     if key == sense_key::UNIT_ATTENTION && attempt < READY_ATTEMPTS => {}
                 Err(DeviceError::NotReady) if attempt < READY_ATTEMPTS => {
-                    thread::sleep(READY_POLL_INTERVAL);
+                    // The fuzz targets answer at once, however often.
+                    if !cfg!(fuzzing) {
+                        thread::sleep(READY_POLL_INTERVAL);
+                    }
                 }
                 Err(other) => return Err(other),
             }

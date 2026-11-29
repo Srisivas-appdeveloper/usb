@@ -57,6 +57,12 @@ What is tested, and how:
 - On a desktop: the plan validator (what is and is not a plan, the catalog's
   rules, sizes against drives, every text it writes), the wizard's rules,
   and the advisor's search.
+- In CI, by fuzzing (`tools/fuzz.sh`, targets in `core/fuzz`): damaged and
+  hostile drives, partition tables, USB devices that answer the protocol
+  with nonsense, plans and captured links. The code that reads them must
+  answer with a typed error: no panic, no endless loop, no absurd
+  allocation, and no write outside the partition, which the fuzz drive
+  itself checks on every write.
 - Weekly, `tools/check_catalog.py` asks the publishers' servers whether the
   catalog still matches.
 
@@ -88,6 +94,7 @@ deleted, and it is only erased through the confirm-wipe screen.
 | `core/crates/api` | flutter_rust_bridge surface, the only crate that knows about the bridge |
 | `app/lib` | Flutter UI; `app/lib/bridge` is generated |
 | `app/android` | Kotlin: USB permission and connection, flash service, download keeper, Microsoft link capture, file picker |
+| `core/fuzz` | Fuzz targets and their seed inputs; built on their own with a nightly toolchain |
 | `tools` | Policy and APK size checks, bridge regeneration, the catalog checker, and `virtual-usb/`: the virtual machine tests |
 
 ## Safety rules enforced in Rust
@@ -104,6 +111,9 @@ deleted, and it is only erased through the confirm-wipe screen.
   anything else is deleted. Downloads use https only.
 - A link captured from Microsoft's page is used only if it is an https
   address of an `.iso` file on Microsoft's download servers.
+- A drive is untrusted input. The exFAT driver checks what a volume says
+  about itself before acting on it, and refuses any write of its own that
+  would land outside the partition it was given.
 - A job starts only from a plan the core has validated: the image must be a
   catalog entry or a file chosen on the phone, written in a way the catalog
   allows, and it must fit the drive. A plan cannot name a drive; one that

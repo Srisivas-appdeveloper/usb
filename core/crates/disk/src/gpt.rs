@@ -19,7 +19,9 @@ pub struct GptPartition {
 
 impl GptPartition {
     pub fn sectors(&self) -> u64 {
-        (self.last_lba + 1).saturating_sub(self.first_lba)
+        self.last_lba
+            .saturating_add(1)
+            .saturating_sub(self.first_lba)
     }
 }
 
@@ -163,6 +165,20 @@ mod tests {
         let read = read_first_entries(&mut device).unwrap().unwrap();
         assert_eq!(read, [Some(partitions[0]), Some(partitions[1]), None, None]);
         assert_eq!(partitions[0].sectors(), 2048);
+    }
+
+    #[test]
+    fn an_entry_that_ends_at_the_top_of_the_range_has_a_length() {
+        let whole = GptPartition {
+            first_lba: 0,
+            last_lba: u64::MAX,
+        };
+        assert_eq!(whole.sectors(), u64::MAX);
+        let backwards = GptPartition {
+            first_lba: 10,
+            last_lba: 3,
+        };
+        assert_eq!(backwards.sectors(), 0);
     }
 
     #[test]
