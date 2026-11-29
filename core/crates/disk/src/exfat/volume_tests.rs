@@ -1541,3 +1541,38 @@ fn a_file_whose_entries_reach_into_the_next_file_is_refused() {
     ));
     assert!(before == damaged.stick.sectors(0, damaged.stick.region.sectors));
 }
+
+#[test]
+fn a_file_that_claims_the_clusters_of_its_own_folder_is_not_freed() {
+    let mut damaged = Damaged::with_folder();
+    // The folder's first cluster, from its stream entry in the top folder.
+    let at = damaged.cluster(damaged.root_cluster);
+    let root = damaged.stick.sectors(at, damaged.cluster_sectors);
+    let file = root
+        .chunks(ENTRY_LEN)
+        .position(|entry| entry[0] == ENTRY_FILE)
+        .unwrap();
+    let folder_cluster =
+        u32::from_le_bytes(root[(file + 1) * ENTRY_LEN + 20..][..4].try_into().unwrap());
+    // The image inside the folder is made to start there.
+    let inside = damaged.cluster(folder_cluster);
+    let mut entries = damaged.stick.sectors(inside, 1);
+    entries[ENTRY_LEN + 20..ENTRY_LEN + 24].copy_from_slice(&folder_cluster.to_le_bytes());
+    let sum = entry_set_checksum(&entries[..3 * ENTRY_LEN]);
+    entries[2..4].copy_from_slice(&sum.to_le_bytes());
+    damaged.stick.put(inside, &entries);
+
+    let before = damaged.stick.sectors(0, damaged.stick.region.sectors);
+    let mut volume = damaged.stick.open();
+    let device = &mut damaged.stick.device;
+    let folder = Some("BootPilot");
+    assert!(matches!(
+        volume.delete(device, folder, "victim.iso"),
+        Err(ExfatError::Corrupt(_))
+    ));
+    assert!(matches!(
+        volume.write_file(device, folder, "victim.iso", b"new", NOW),
+        Err(ExfatError::Corrupt(_))
+    ));
+    assert!(before == damaged.stick.sectors(0, damaged.stick.region.sectors));
+}

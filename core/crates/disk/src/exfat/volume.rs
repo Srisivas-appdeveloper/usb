@@ -438,6 +438,7 @@ impl Volume {
             return Err(ExfatError::NotAFile(name.to_string()));
         }
         let runs = self.file_runs(device, &found)?;
+        self.check_apart(&runs, &dir, name)?;
 
         self.set_dirty(device, true)?;
         // The entry goes first: a file that is still listed must never
@@ -552,6 +553,7 @@ impl Volume {
             Some(old) => self.file_runs(device, old)?,
             None => Vec::new(),
         };
+        self.check_apart(&old_runs, &dir, name)?;
         // The new entries take the place of the old, which a name that
         // differs only in case allows: it needs as many. A file recorded
         // with more or fewer than its name needs is not written over.
@@ -835,6 +837,22 @@ impl Volume {
             self.check_file_run(*run, name)?;
         }
         Ok(runs)
+    }
+
+    /// Checks that a file about to be freed claims none of the clusters of
+    /// the folder it is in. Freeing those would hand the folder's own
+    /// entries to the next file written.
+    fn check_apart(&self, runs: &[Run], dir: &Dir, name: &str) -> Result<(), ExfatError> {
+        let shared = dir.clusters.iter().any(|&cluster| {
+            runs.iter()
+                .any(|run| cluster >= run.first && cluster - run.first < run.clusters)
+        });
+        if shared {
+            return Err(ExfatError::Corrupt(format!(
+                "{name} is recorded with clusters that belong to its folder"
+            )));
+        }
+        Ok(())
     }
 
     /// Marks a file's entries as deleted.
