@@ -31,8 +31,10 @@ const FLAG_NO_FAT_CHAIN: u8 = 0x02;
 /// Bit of the boot sector's volume flags that marks a change in progress.
 const VOLUME_DIRTY: u16 = 0x0002;
 const VOLUME_FLAGS_OFFSET: usize = 106;
-/// Upper bound on a folder's size, to stop on a looping cluster chain.
-const MAX_FOLDER_CLUSTERS: usize = 4096;
+/// Upper bound on the size of the top folder that is read into memory:
+/// room for some 80,000 files. A folder of one cluster is always read,
+/// whatever the cluster size.
+const MAX_FOLDER_BYTES: u64 = 8 << 20;
 
 /// A file or folder in the volume's top folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +88,9 @@ pub struct Volume {
     /// One bit per cluster, set when the cluster is in use.
     bitmap: Vec<u8>,
     upcase: Vec<u16>,
+    /// The clusters of the top folder, the allocation bitmap and the
+    /// up-case table, sorted. No file may claim them.
+    system_clusters: Vec<u32>,
 }
 
 impl Volume {
@@ -144,11 +149,19 @@ impl Volume {
             bitmap_clusters: Vec::new(),
             bitmap: Vec::new(),
             upcase: Vec::new(),
+            system_clusters: Vec::new(),
         };
         let heap_end =
             volume.heap_offset + u64::from(volume.cluster_count) * volume.cluster_sectors;
+        // The FAT has an entry for every cluster and must end before the
+        // clusters start, or following a chain would read file data as
+        // FAT entries, and recording one would write over file data.
+        let fat_sectors = ((u64::from(volume.cluster_count) + u64::from(FIRST_CLUSTER)) * 4)
+            .div_ceil(SECTOR as u64);
         if volume.fat_offset < 2 * BOOT_REGION_SECTORS
             || volume.heap_offset <= volume.fat_offset
+            || volume.fat_offset + fat_sectors > volume.heap_offset
+            || volume.cluster_count == 0
             || heap_end > region.sectors
         {
             return Err(ExfatError::Corrupt(
@@ -156,7 +169,8 @@ impl Volume {
             ));
         }
 
-        volume.root_clusters = volume.chain(device, field(96), MAX_FOLDER_CLUSTERS)?;
+        let folder_limit = (MAX_FOLDER_BYTES / volume.cluster_bytes()).max(1) as usize;
+        volume.root_clusters = volume.chain(device, field(96), folder_limit)?;
         let root = volume.read_clusters(device, &volume.root_clusters.clone())?;
 
         let mut bitmap_entry = None;
@@ -182,15 +196,23 @@ impl Volume {
         let (bitmap_first, bitmap_len) = location(
             bitmap_entry.ok_or_else(|| ExfatError::Corrupt("no allocation bitmap".into()))?,
         );
-        if bitmap_len < u64::from(volume.cluster_count).div_ceil(8) {
+        // One bit per cluster. Only that much is read, however long the
+        // entry claims the bitmap to be.
+        let bitmap_needed = u64::from(volume.cluster_count).div_ceil(8);
+        if bitmap_len < bitmap_needed {
             return Err(ExfatError::Corrupt(
                 "the allocation bitmap is too short".into(),
             ));
         }
-        let bitmap_cluster_count = bitmap_len.div_ceil(volume.cluster_bytes()) as usize;
+        let bitmap_cluster_count = bitmap_needed.div_ceil(volume.cluster_bytes()) as usize;
         volume.bitmap_clusters = volume.chain(device, bitmap_first, bitmap_cluster_count)?;
+        if volume.bitmap_clusters.len() < bitmap_cluster_count {
+            return Err(ExfatError::Corrupt(
+                "the allocation bitmap's cluster chain is too short".into(),
+            ));
+        }
         volume.bitmap = volume.read_clusters(device, &volume.bitmap_clusters.clone())?;
-        volume.bitmap.truncate(bitmap_len as usize);
+        volume.bitmap.truncate(bitmap_needed as usize);
 
         let upcase_entry =
             upcase_entry.ok_or_else(|| ExfatError::Corrupt("no up-case table".into()))?;
@@ -215,7 +237,31 @@ impl Volume {
                 "the up-case table's checksum is wrong".into(),
             ));
         }
+        if (stored.len() as u64) < upcase_len {
+            return Err(ExfatError::Corrupt(
+                "the up-case table's cluster chain is too short".into(),
+            ));
+        }
         volume.upcase = upcase::expand(&stored);
+
+        // The volume's own clusters must be marked as in use. If they were
+        // not, the next file added would be written over them.
+        volume.system_clusters = [
+            volume.root_clusters.as_slice(),
+            volume.bitmap_clusters.as_slice(),
+            upcase_clusters.as_slice(),
+        ]
+        .concat();
+        volume.system_clusters.sort_unstable();
+        if volume
+            .system_clusters
+            .iter()
+            .any(|&cluster| !volume.is_used(cluster - FIRST_CLUSTER))
+        {
+            return Err(ExfatError::Corrupt(
+                "the allocation bitmap marks the volume's own clusters as free".into(),
+            ));
+        }
         Ok(volume)
     }
 
@@ -285,9 +331,11 @@ impl Volume {
             return Err(ExfatError::NameExists(name.to_string()));
         }
 
+        // Compared in clusters: a size near the top of the range would
+        // overflow if it were rounded up in bytes.
         let needed = size.div_ceil(self.cluster_bytes());
         let free = self.free_bytes();
-        if needed * self.cluster_bytes() > free {
+        if needed > free / self.cluster_bytes() {
             return Err(ExfatError::NoSpace { needed: size, free });
         }
         let runs = self.find_runs(needed as u32);
@@ -366,8 +414,15 @@ impl Volume {
             return Err(ExfatError::NameInvalid(format!("{name} is a folder")));
         }
 
-        let cluster_total = found.info.size.div_ceil(self.cluster_bytes()) as usize;
-        let runs = if found.first_cluster == 0 {
+        // What the entry says about the file's clusters comes from the
+        // drive and is checked before anything is freed.
+        let cluster_total = found.info.size.div_ceil(self.cluster_bytes());
+        if cluster_total > u64::from(self.cluster_count) {
+            return Err(ExfatError::Corrupt(format!(
+                "{name} is recorded as larger than the volume"
+            )));
+        }
+        let runs = if found.first_cluster == 0 || cluster_total == 0 {
             Vec::new()
         } else if found.contiguous {
             vec![Run {
@@ -375,9 +430,12 @@ impl Volume {
                 clusters: cluster_total as u32,
             }]
         } else {
-            let clusters = self.chain(device, found.first_cluster, cluster_total.max(1))?;
+            let clusters = self.chain(device, found.first_cluster, cluster_total as usize)?;
             to_runs(&clusters)
         };
+        for run in &runs {
+            self.check_file_run(*run, name)?;
+        }
 
         self.set_dirty(device, true)?;
         // The entry goes first: a file that is still listed must never
@@ -549,13 +607,53 @@ impl Volume {
             let lba = self.cluster_lba(cluster) + sector as u64;
             let mut block = read_sectors(device, lba, 1)?;
             block[within..within + len].copy_from_slice(&data[written..written + len]);
-            write_sectors(device, lba, &block)?;
+            self.write(device, lba, &block)?;
             written += len;
         }
         Ok(())
     }
 
     // --- Clusters, bitmap and FAT --------------------------------------
+
+    /// Checks that a run a file claims lies inside the cluster heap and
+    /// holds none of the volume's own clusters.
+    fn check_file_run(&self, run: Run, name: &str) -> Result<(), ExfatError> {
+        let inside = self.is_valid_cluster(run.first)
+            && u64::from(run.first - FIRST_CLUSTER) + u64::from(run.clusters)
+                <= u64::from(self.cluster_count);
+        if !inside {
+            return Err(ExfatError::Corrupt(format!(
+                "{name} is recorded with clusters outside the volume"
+            )));
+        }
+        let next_system = self
+            .system_clusters
+            .partition_point(|&cluster| cluster < run.first);
+        if self
+            .system_clusters
+            .get(next_system)
+            .is_some_and(|&cluster| cluster - run.first < run.clusters)
+        {
+            return Err(ExfatError::Corrupt(format!(
+                "{name} is recorded with clusters that belong to the volume itself"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Writes sectors of the volume. Every write of the volume's own data
+    /// goes through here and is refused if it would land outside the
+    /// volume's region, whatever led to it.
+    fn write(&self, device: &mut dyn BlockDevice, lba: u64, data: &[u8]) -> Result<(), ExfatError> {
+        let sectors = (data.len() / SECTOR) as u64;
+        let end = self.region.start_lba + self.region.sectors;
+        if lba < self.region.start_lba || lba.checked_add(sectors).is_none_or(|last| last > end) {
+            return Err(ExfatError::Corrupt(format!(
+                "a write to sector {lba} would land outside the volume"
+            )));
+        }
+        write_sectors(device, lba, data)
+    }
 
     fn cluster_lba(&self, cluster: u32) -> u64 {
         self.region.start_lba
@@ -604,7 +702,9 @@ impl Volume {
                     "cluster chain leads to {cluster:#x}"
                 )));
             }
-            if clusters.len() >= limit.max(1) {
+            // No chain is longer than the volume has clusters, so a chain
+            // that loops is noticed however long its file claims to be.
+            if clusters.len() >= limit.clamp(1, self.cluster_count as usize) {
                 return Err(ExfatError::Corrupt(
                     "a cluster chain is longer than its file".into(),
                 ));
@@ -652,7 +752,7 @@ impl Volume {
                 data[cluster as usize * 4 % SECTOR..][..4].copy_from_slice(&value.to_le_bytes());
                 index += 1;
             }
-            write_sectors(device, lba, &data)?;
+            self.write(device, lba, &data)?;
         }
         Ok(())
     }
@@ -685,7 +785,7 @@ impl Volume {
             data[..end - start].copy_from_slice(&self.bitmap[start..end]);
             let cluster = self.bitmap_clusters[start / cluster_bytes];
             let lba = self.cluster_lba(cluster) + (start % cluster_bytes / SECTOR) as u64;
-            write_sectors(device, lba, &data)?;
+            self.write(device, lba, &data)?;
         }
         Ok(())
     }
@@ -744,7 +844,7 @@ impl Volume {
             flags &= !VOLUME_DIRTY;
         }
         boot[VOLUME_FLAGS_OFFSET..VOLUME_FLAGS_OFFSET + 2].copy_from_slice(&flags.to_le_bytes());
-        write_sectors(device, self.region.start_lba, &boot)?;
+        self.write(device, self.region.start_lba, &boot)?;
         if dirty {
             device.flush()?;
         }

@@ -11,3 +11,7 @@ thiserror.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 nusb = "0.2.9"
+
+[lints.rust]
+# Set by cargo-fuzz when the fuzz targets are built.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }

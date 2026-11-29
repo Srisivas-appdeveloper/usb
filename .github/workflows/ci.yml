@@ -38,6 +38,33 @@ jobs:
           BOOTPILOT_REQUIRE_FSCK: 1
           BOOTPILOT_VENTOY_ARCHIVE: ${{ runner.temp }}/ventoy.tar.gz
 
+  # A drive, a plan and a captured link are untrusted input. Each fuzz
+  # target feeds one of them, damaged in every way the fuzzer can think of,
+  # to the code that reads it. This is a short run on every change; run
+  # tools/fuzz.sh for longer on a desktop to search deeper.
+  fuzz:
+    name: Fuzz what is read from drives, plans and links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/bin/cargo-fuzz
+            core/fuzz/corpus
+          key: fuzz-${{ github.run_id }}
+          restore-keys: fuzz-
+      - name: Install cargo-fuzz
+        run: command -v cargo-fuzz || cargo install cargo-fuzz@0.13.2 --locked
+      - run: tools/fuzz.sh 40
+      - uses: actions/upload-artifact@v5
+        if: failure()
+        with:
+          name: fuzz-failures
+          path: core/fuzz/artifacts
+          if-no-files-found: ignore
+
   app:
     name: Flutter app
     runs-on: ubuntu-latest

@@ -10,6 +10,8 @@ members = [
     "crates/jobs",
     "crates/api",
 ]
+# The fuzz targets need a nightly toolchain and are built on their own.
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"

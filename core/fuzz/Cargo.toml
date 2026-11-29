@@ -1,0 +1,64 @@
+[package]
+name = "bootpilot_fuzz"
+description = "Fuzz targets for everything BootPilot parses from a drive, a plan or a link."
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# Built on its own with a nightly toolchain (cargo fuzz), not with the core.
+[workspace]
+
+[dependencies]
+bootpilot_catalog = { path = "../crates/catalog" }
+bootpilot_disk = { path = "../crates/disk" }
+bootpilot_jobs = { path = "../crates/jobs" }
+bootpilot_plan = { path = "../crates/plan" }
+bootpilot_usbio = { path = "../crates/usbio" }
+bootpilot_ventoy = { path = "../crates/ventoy" }
+libfuzzer-sys = "0.4"
+
+[[bin]]
+name = "plan"
+path = "fuzz_targets/plan.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "text_inputs"
+path = "fuzz_targets/text_inputs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "partition_table"
+path = "fuzz_targets/partition_table.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "exfat_volume"
+path = "fuzz_targets/exfat_volume.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ventoy_drive"
+path = "fuzz_targets/ventoy_drive.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "usb_device"
+path = "fuzz_targets/usb_device.rs"
+test = false
+doc = false
+bench = false
