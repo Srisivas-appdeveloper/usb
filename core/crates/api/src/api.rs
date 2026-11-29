@@ -175,6 +175,10 @@ pub struct Library {
     /// Why Ventoy's settings file on the drive cannot be changed, if it
     /// cannot; no image can be added until that is put right.
     pub settings_problem: Option<String>,
+    /// What is inconsistent about the drive's file system and what to do
+    /// about it, if anything is. Nothing can be added, deleted or moved
+    /// on such a drive: the core refuses to write to it.
+    pub damage: Option<String>,
     /// Space taken by the images in the folder.
     pub images_bytes: i64,
     /// Space taken by other files: the user's own, and images outside
@@ -206,6 +210,9 @@ impl From<bootpilot_ventoy::library::Library> for Library {
             settings_problem: library.config_problem.map(|problem| {
                 format!("{problem}. {}", jobs::ErrorCode::VentoyConfigInvalid.hint())
             }),
+            damage: library
+                .damage
+                .map(|problem| format!("{problem}. {}", jobs::ErrorCode::VolumeDamaged.hint())),
             images_bytes: signed(library.images_bytes),
             other_bytes: signed(library.other_bytes),
             free_bytes: signed(library.free_bytes),

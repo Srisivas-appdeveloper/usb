@@ -690,6 +690,11 @@ class Library {
   /// cannot; no image can be added until that is put right.
   final String? settingsProblem;
 
+  /// What is inconsistent about the drive's file system and what to do
+  /// about it, if anything is. Nothing can be added, deleted or moved
+  /// on such a drive: the core refuses to write to it.
+  final String? damage;
+
   /// Space taken by the images in the folder.
   final PlatformInt64 imagesBytes;
 
@@ -708,6 +713,7 @@ class Library {
     required this.loose,
     this.looseNotice,
     this.settingsProblem,
+    this.damage,
     required this.imagesBytes,
     required this.otherBytes,
     required this.freeBytes,
@@ -722,6 +728,7 @@ class Library {
       loose.hashCode ^
       looseNotice.hashCode ^
       settingsProblem.hashCode ^
+      damage.hashCode ^
       imagesBytes.hashCode ^
       otherBytes.hashCode ^
       freeBytes.hashCode ^
@@ -738,6 +745,7 @@ class Library {
           loose == other.loose &&
           looseNotice == other.looseNotice &&
           settingsProblem == other.settingsProblem &&
+          damage == other.damage &&
           imagesBytes == other.imagesBytes &&
           otherBytes == other.otherBytes &&
           freeBytes == other.freeBytes &&

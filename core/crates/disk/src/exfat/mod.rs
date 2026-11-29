@@ -5,12 +5,14 @@
 //! Follows Microsoft's published exFAT file system specification. Sizes
 //! and offsets inside a volume are in 512-byte sectors.
 
+mod check;
 mod format;
 mod upcase;
 mod volume;
 
+pub use check::{Item, Kind};
 pub use format::{capacity_when_empty, format, FormatOptions};
-pub use volume::{check_name, Allocation, Extent, FileInfo, Volume};
+pub use volume::{check_name, Allocation, Extent, FileInfo, Volume, MAX_FOLDER_BYTES};
 
 use bootpilot_usbio::{BlockDevice, DeviceError};
 use thiserror::Error;
@@ -48,6 +50,12 @@ pub enum ExfatError {
     NotAFolder(String),
     #[error("\"{0}\" is a folder, not a file")]
     NotAFile(String),
+    /// The volume contradicts itself somewhere. Nothing is written to it.
+    #[error("the drive's file system is inconsistent: {0}")]
+    Damaged(String),
+    /// The volume could not be examined to the end.
+    #[error("the drive's file system could not be checked: {0}")]
+    Unchecked(String),
     #[error("\"{name}\" is {size} bytes, more than the {limit} bytes that can be handled")]
     TooLarge { name: String, size: u64, limit: u64 },
     #[error("an empty file cannot be added")]

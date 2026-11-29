@@ -1267,19 +1267,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Library dco_decode_library(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return Library(
       folder: dco_decode_String(arr[0]),
       images: dco_decode_list_library_item(arr[1]),
       loose: dco_decode_list_library_item(arr[2]),
       looseNotice: dco_decode_opt_String(arr[3]),
       settingsProblem: dco_decode_opt_String(arr[4]),
-      imagesBytes: dco_decode_i_64(arr[5]),
-      otherBytes: dco_decode_i_64(arr[6]),
-      freeBytes: dco_decode_i_64(arr[7]),
-      roomBytes: dco_decode_i_64(arr[8]),
-      totalBytes: dco_decode_i_64(arr[9]),
+      damage: dco_decode_opt_String(arr[5]),
+      imagesBytes: dco_decode_i_64(arr[6]),
+      otherBytes: dco_decode_i_64(arr[7]),
+      freeBytes: dco_decode_i_64(arr[8]),
+      roomBytes: dco_decode_i_64(arr[9]),
+      totalBytes: dco_decode_i_64(arr[10]),
     );
   }
 
@@ -1897,6 +1898,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_loose = sse_decode_list_library_item(deserializer);
     var var_looseNotice = sse_decode_opt_String(deserializer);
     var var_settingsProblem = sse_decode_opt_String(deserializer);
+    var var_damage = sse_decode_opt_String(deserializer);
     var var_imagesBytes = sse_decode_i_64(deserializer);
     var var_otherBytes = sse_decode_i_64(deserializer);
     var var_freeBytes = sse_decode_i_64(deserializer);
@@ -1908,6 +1910,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       loose: var_loose,
       looseNotice: var_looseNotice,
       settingsProblem: var_settingsProblem,
+      damage: var_damage,
       imagesBytes: var_imagesBytes,
       otherBytes: var_otherBytes,
       freeBytes: var_freeBytes,
@@ -2588,6 +2591,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_library_item(self.loose, serializer);
     sse_encode_opt_String(self.looseNotice, serializer);
     sse_encode_opt_String(self.settingsProblem, serializer);
+    sse_encode_opt_String(self.damage, serializer);
     sse_encode_i_64(self.imagesBytes, serializer);
     sse_encode_i_64(self.otherBytes, serializer);
     sse_encode_i_64(self.freeBytes, serializer);

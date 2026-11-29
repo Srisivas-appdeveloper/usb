@@ -395,6 +395,35 @@ void main() {
     expect(find.text(problem), findsOneWidget);
   });
 
+  testWidgets('a drive whose file system is inconsistent says so', (
+    tester,
+  ) async {
+    const damage =
+        'the drive\'s file system is inconsistent: Photos/one.jpg has cluster '
+        '9, which also belongs to something else. BootPilot writes nothing '
+        'to a drive whose file system contradicts itself.';
+    core.nextReport = report(
+      multiboot: const Library(
+        folder: 'BootPilot',
+        images: [LibraryItem(name: 'ubuntu.iso', bytes: 6200000000)],
+        loose: [],
+        damage: damage,
+        imagesBytes: 6200000000,
+        otherBytes: 1000000,
+        freeBytes: 24000000000,
+        roomBytes: 24000000000,
+        totalBytes: 30700000000,
+      ),
+    );
+    await pumpApp(tester);
+    await chooseDrive(tester);
+    expect(
+      find.text('This drive needs repair before it can be changed'),
+      findsOneWidget,
+    );
+    expect(find.text(damage), findsOneWidget);
+  });
+
   testWidgets('the drive sheet shows how the space of the drive is used', (
     tester,
   ) async {

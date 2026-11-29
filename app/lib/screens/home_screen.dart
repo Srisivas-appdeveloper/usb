@@ -802,6 +802,15 @@ class _LibraryList extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         DriveSpace(library: library),
+        if (library.damage != null) ...[
+          const SizedBox(height: 16),
+          Notice(
+            tone: NoticeTone.error,
+            icon: Icons.report_problem_outlined,
+            title: 'This drive needs repair before it can be changed',
+            body: library.damage!,
+          ),
+        ],
         if (library.settingsProblem != null) ...[
           const SizedBox(height: 16),
           Notice(

@@ -8,12 +8,25 @@
 //! write outside the partition it was given. The first three are caught by
 //! the fuzzer itself (with `-timeout` and `-malloc_limit_mb`); the last by
 //! [`Drive`], which panics on such a write.
+//!
+//! For operations that change a volume there is a stronger promise, kept
+//! watch over by [`Watch`]: an operation is either refused, and then not
+//! one sector was written, or it succeeds, and then
+//!
+//! * the volume was consistent before and is consistent after;
+//! * every file and folder is where and what it was, except in the
+//!   folders the operation is about;
+//! * every sector that changed belongs to the allocation bitmap, the FAT,
+//!   the top folder, one of those folders, or space that was free, and in
+//!   the bitmap and the FAT only the entries of such clusters changed;
+//! * with `BOOTPILOT_FUZZ_FSCK` set to the path of `fsck.exfat`, that
+//!   program finds nothing wrong with the result.
 
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use bootpilot_disk::exfat::{self, FormatOptions, Region, Volume};
+use bootpilot_disk::exfat::{self, FormatOptions, Item, Kind, Region, Volume};
 use bootpilot_disk::mbr;
 use bootpilot_usbio::block::check_range;
 use bootpilot_usbio::{BlockDevice, DeviceError, DeviceFacts};
@@ -59,6 +72,8 @@ pub struct Drive {
     /// The sectors that may be written. A write anywhere else is the bug
     /// this whole exercise looks for, and panics.
     writable: Option<Range<u64>>,
+    /// How many times the code under test has written.
+    writes: u64,
 }
 
 impl Drive {
@@ -74,6 +89,7 @@ impl Drive {
             base,
             changed: Sectors::default(),
             writable: None,
+            writes: 0,
         }
     }
 
@@ -95,6 +111,14 @@ impl Drive {
         if lba < self.facts.block_count {
             self.changed.insert(lba, sector);
         }
+    }
+
+    /// Writes a file's data, as the caller of the code under test does,
+    /// without it counting as a write of that code.
+    pub fn place(&mut self, lba: u64, data: &[u8]) {
+        let writes = self.writes;
+        self.write_blocks(lba, data).expect("in range");
+        self.writes = writes;
     }
 
     /// The drive's contents as the base of later drives.
@@ -120,6 +144,7 @@ impl BlockDevice for Drive {
 
     fn write_blocks(&mut self, lba: u64, data: &[u8]) -> Result<(), DeviceError> {
         let blocks = check_range(&self.facts, lba, data.len())?;
+        self.writes += 1;
         if let Some(writable) = &self.writable {
             assert!(
                 lba >= writable.start && lba + blocks <= writable.end,
@@ -506,8 +531,9 @@ pub fn size(input: &mut Input) -> u64 {
     }
 }
 
-/// Adds a file the way the multiboot job does, and checks the promise the
-/// volume makes about where the file's data goes.
+/// Adds a file the way the multiboot job does, and checks the promises
+/// the volume makes: where the file's data goes, and that the volume is
+/// changed as a whole or not at all.
 pub fn add_file(
     drive: &mut Drive,
     volume: &mut Volume,
@@ -516,7 +542,9 @@ pub fn add_file(
     name: &str,
     size: u64,
 ) {
+    let watch = Watch::begin(drive);
     let Ok(allocation) = volume.allocate(drive, folder, name, size) else {
+        watch.end(drive, false, &[folder.unwrap_or("")], 0);
         return;
     };
     let extents = volume.extents(&allocation);
@@ -535,10 +563,256 @@ pub fn add_file(
         "a file of {size} bytes was given {room} bytes"
     );
     for extent in &extents {
-        let data = vec![0xD7u8; extent.sectors as usize * SECTOR];
-        if drive.write_blocks(extent.lba, &data).is_err() {
-            return;
+        drive.place(extent.lba, &vec![0xD7u8; extent.sectors as usize * SECTOR]);
+    }
+    let recorded = volume.commit(drive, &allocation, 1_795_861_231).is_ok();
+    watch.end(drive, recorded, &[folder.unwrap_or("")], 1);
+}
+
+/// The state of a volume before an operation that may change it.
+pub struct Watch {
+    /// Everything on the volume, if it was consistent.
+    items: Option<Vec<Item>>,
+    sectors: Sectors,
+    writes: u64,
+    /// The layout the volume's boot sector gave, in sectors from its
+    /// start, and which clusters its allocation bitmap had as free.
+    fat: u64,
+    heap: u64,
+    cluster_sectors: u64,
+    free: Vec<bool>,
+}
+
+fn clusters(item: &Item) -> impl Iterator<Item = u32> + '_ {
+    item.runs
+        .iter()
+        .flat_map(|&(first, count)| first..first + count)
+}
+
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
+impl Watch {
+    /// Takes the volume in [`DATA`] down as it is now.
+    pub fn begin(drive: &mut Drive) -> Self {
+        let items = Volume::open(drive, DATA)
+            .and_then(|volume| volume.census(drive))
+            .ok();
+        let boot = drive.sector(DATA_START);
+        let (fat, heap) = (u64::from(u32_at(&boot, 80)), u64::from(u32_at(&boot, 88)));
+        let cluster_sectors = 1u64 << boot[109].min(16);
+        // Only a consistent volume's bitmap is looked at: it lies where
+        // the census found it.
+        let mut free = Vec::new();
+        if let Some(items) = &items {
+            let bitmap: Vec<u8> = items
+                .iter()
+                .filter(|item| item.kind == Kind::AllocationBitmap)
+                .flat_map(clusters)
+                .flat_map(|cluster| {
+                    let lba = DATA_START + heap + u64::from(cluster - 2) * cluster_sectors;
+                    (0..cluster_sectors).flat_map(move |index| [lba + index])
+                })
+                .flat_map(|lba| drive.sector(lba))
+                .collect();
+            let count = u32_at(&boot, 92) as usize;
+            free = (0..count)
+                .map(|index| bitmap[index / 8] & (1 << (index % 8)) == 0)
+                .collect();
+        }
+        Watch {
+            items,
+            sectors: drive.changed.clone(),
+            writes: drive.writes,
+            fat,
+            heap,
+            cluster_sectors,
+            free,
         }
     }
-    let _ = volume.commit(drive, &allocation, 1_795_861_231);
+
+    /// Holds the operation that has run since to its promise. `folders`
+    /// are the folders it may add entries to or take them from, as paths
+    /// (the top folder is `""`), and `most` how many entries it may add,
+    /// remove or replace in all.
+    pub fn end(self, drive: &mut Drive, succeeded: bool, folders: &[&str], most: usize) {
+        if !succeeded {
+            assert_eq!(
+                drive.writes, self.writes,
+                "an operation was refused after it had written to the drive"
+            );
+            return;
+        }
+        let before = self
+            .items
+            .as_ref()
+            .expect("an inconsistent volume was changed");
+        let after = Volume::open(drive, DATA)
+            .and_then(|volume| volume.census(drive))
+            .expect("an operation left the volume inconsistent");
+
+        // --- What is on the volume ---------------------------------
+        let allowed = |folder: &str| {
+            folders
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(folder))
+        };
+        let find = |items: &'_ [Item], wanted: &Item| -> Option<Item> {
+            items
+                .iter()
+                .find(|item| item.kind == wanted.kind && item.path == wanted.path)
+                .cloned()
+        };
+        let mut changes = 0;
+        // Clusters whose entries in the FAT and bits in the bitmap may
+        // change: free ones, and those of what was removed or replaced
+        // or is a folder the operation works in.
+        let mut released = vec![false; self.free.len()];
+        let mut folder_clusters = vec![false; self.free.len()];
+        for item in before {
+            let is_folder = item.kind == Kind::Folder;
+            let works_in = is_folder && (item.path.is_empty() || allowed(&item.path));
+            if works_in {
+                for cluster in clusters(item) {
+                    folder_clusters[cluster as usize - 2] = true;
+                }
+            }
+            match find(&after, item) {
+                Some(now) if now == *item => {}
+                Some(now) if works_in => {
+                    // A folder the operation works in may have grown.
+                    let (old, new): (Vec<u32>, Vec<u32>) =
+                        (clusters(item).collect(), clusters(&now).collect());
+                    assert!(
+                        now.size >= item.size && new.starts_with(&old),
+                        "the folder {:?} changed other than by growing",
+                        item.path
+                    );
+                }
+                other => {
+                    assert!(
+                        matches!(item.kind, Kind::File | Kind::Folder)
+                            && allowed(parent(&item.path)),
+                        "{:?} was {item:?} and is {other:?}",
+                        item.path
+                    );
+                    changes += 1;
+                    for cluster in clusters(item) {
+                        released[cluster as usize - 2] = true;
+                    }
+                }
+            }
+        }
+        for item in &after {
+            if find(before, item).is_none() {
+                assert!(
+                    allowed(parent(&item.path)),
+                    "{:?} appeared outside the folders of the operation",
+                    item.path
+                );
+                changes += 1;
+            }
+        }
+        assert!(
+            changes <= 2 * most,
+            "one operation made {changes} changes to the volume's files"
+        );
+
+        // --- Which sectors changed ---------------------------------
+        let cluster_of = |sector: u64| ((sector - self.heap) / self.cluster_sectors) as usize;
+        let touchable = |cluster: usize| {
+            self.free.get(cluster) == Some(&true)
+                || released.get(cluster) == Some(&true)
+                || folder_clusters.get(cluster) == Some(&true)
+        };
+        let bitmap_clusters: Vec<usize> = before
+            .iter()
+            .filter(|item| item.kind == Kind::AllocationBitmap)
+            .flat_map(clusters)
+            .map(|cluster| cluster as usize - 2)
+            .collect();
+        for (&lba, new) in &drive.changed {
+            let old = self
+                .sectors
+                .get(&lba)
+                .or_else(|| drive.base.get(&lba))
+                .copied()
+                .unwrap_or([0; SECTOR]);
+            if old == *new {
+                continue;
+            }
+            assert!(
+                (DATA_START..DATA_START + DATA_SECTORS).contains(&lba),
+                "sector {lba} outside the volume changed"
+            );
+            let sector = lba - DATA_START;
+            if sector == 0 {
+                // Only the flag that marks a change in progress.
+                let same = |range: Range<usize>| old[range.clone()] == new[range];
+                assert!(same(0..106) && same(108..SECTOR), "the boot sector changed");
+            } else if (self.fat..self.heap).contains(&sector) {
+                for (index, (was, is)) in old.chunks(4).zip(new.chunks(4)).enumerate() {
+                    let cluster = (sector - self.fat) as usize * (SECTOR / 4) + index;
+                    assert!(
+                        was == is || (cluster >= 2 && touchable(cluster - 2)),
+                        "the FAT's entry for cluster {cluster}, which the operation has no \
+                         business with, changed"
+                    );
+                }
+            } else if sector >= self.heap {
+                let cluster = cluster_of(sector);
+                if let Some(position) = bitmap_clusters.iter().position(|&own| own == cluster) {
+                    let first_byte = position as u64 * self.cluster_sectors * SECTOR as u64
+                        + (sector - self.heap) % self.cluster_sectors * SECTOR as u64;
+                    for (index, (was, is)) in old.iter().zip(new).enumerate() {
+                        for bit in 0..8 {
+                            let cluster = (first_byte as usize + index) * 8 + bit;
+                            assert!(
+                                (was ^ is) & (1 << bit) == 0 || touchable(cluster),
+                                "the allocation bitmap's bit for cluster {}, which the \
+                                 operation has no business with, changed",
+                                cluster + 2
+                            );
+                        }
+                    }
+                } else {
+                    assert!(
+                        self.free.get(cluster) == Some(&true)
+                            || folder_clusters.get(cluster) == Some(&true),
+                        "cluster {}, which was in use and is no folder of the operation, \
+                         was written to",
+                        cluster + 2
+                    );
+                }
+            } else {
+                panic!("sector {sector} of the volume, before its FAT, changed");
+            }
+        }
+
+        fsck(drive);
+    }
+}
+
+/// Has `fsck.exfat` examine the volume, if `BOOTPILOT_FUZZ_FSCK` names it.
+fn fsck(drive: &Drive) {
+    let Some(program) = std::env::var_os("BOOTPILOT_FUZZ_FSCK") else {
+        return;
+    };
+    let path = std::env::temp_dir().join(format!("bootpilot-fuzz-{}.img", std::process::id()));
+    let image: Vec<u8> = (DATA_START..DATA_START + DATA_SECTORS)
+        .flat_map(|lba| drive.sector(lba))
+        .collect();
+    std::fs::write(&path, image).expect("writing the volume for fsck");
+    let output = std::process::Command::new(program)
+        .arg("-n")
+        .arg(&path)
+        .output()
+        .expect("running fsck.exfat");
+    assert!(
+        output.status.success(),
+        "fsck.exfat finds fault with a volume an operation succeeded on:\n{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

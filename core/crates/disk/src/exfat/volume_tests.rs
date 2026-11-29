@@ -1052,7 +1052,7 @@ fn something_that_is_not_exfat_is_not_opened() {
     stick.device.write_blocks(region.start_lba, &boot).unwrap();
     assert!(matches!(
         Volume::open(&mut stick.device, region),
-        Err(ExfatError::Corrupt(_))
+        Err(ExfatError::Corrupt(_) | ExfatError::Damaged(_))
     ));
 
     stick
@@ -1201,7 +1201,10 @@ impl Damaged {
         let before = self.stick.sectors(0, self.stick.region.sectors);
         let mut volume = self.stick.open();
         let result = volume.delete(&mut self.stick.device, None, "victim.iso");
-        assert!(matches!(result, Err(ExfatError::Corrupt(_))), "{result:?}");
+        assert!(
+            matches!(result, Err(ExfatError::Corrupt(_) | ExfatError::Damaged(_))),
+            "{result:?}"
+        );
         assert!(
             before == self.stick.sectors(0, self.stick.region.sectors),
             "the refused delete changed the volume"
@@ -1304,7 +1307,10 @@ fn a_cluster_chain_that_loops_ends_in_an_error_not_in_a_hang() {
     sector[root * 4..root * 4 + 4].copy_from_slice(&(root as u32).to_le_bytes());
     damaged.stick.put(fat, &sector);
     let opened = Volume::open(&mut damaged.stick.device, damaged.stick.region);
-    assert!(matches!(opened, Err(ExfatError::Corrupt(_))));
+    assert!(matches!(
+        opened,
+        Err(ExfatError::Corrupt(_) | ExfatError::Damaged(_))
+    ));
 }
 
 /// The stream entry flag that says a file's clusters are consecutive.
@@ -1363,7 +1369,7 @@ fn an_enormous_allocation_bitmap_on_a_looping_chain_is_refused() {
     damaged.stick.put(fat, &sector);
     let opened = Volume::open(&mut damaged.stick.device, damaged.stick.region);
     assert!(
-        matches!(opened, Err(ExfatError::Corrupt(_))),
+        matches!(opened, Err(ExfatError::Corrupt(_) | ExfatError::Damaged(_))),
         "{:?}",
         opened.err()
     );
@@ -1392,7 +1398,7 @@ fn a_boot_sector_with_an_impossible_layout_is_refused() {
         damaged.edit_boot(change);
         let opened = Volume::open(&mut damaged.stick.device, damaged.stick.region);
         assert!(
-            matches!(opened, Err(ExfatError::Corrupt(_))),
+            matches!(opened, Err(ExfatError::Corrupt(_) | ExfatError::Damaged(_))),
             "{:?}",
             opened.err()
         );
@@ -1411,7 +1417,7 @@ fn a_volume_never_writes_outside_its_partition() {
     };
     let opened = Volume::open(&mut stick.device, smaller);
     assert!(
-        matches!(opened, Err(ExfatError::Corrupt(_))),
+        matches!(opened, Err(ExfatError::Corrupt(_) | ExfatError::Damaged(_))),
         "{:?}",
         opened.err()
     );
@@ -1455,7 +1461,9 @@ fn a_folder_recorded_with_impossible_clusters_is_not_opened_or_written_to() {
             assert!(
                 matches!(
                     result,
-                    Err(ExfatError::Corrupt(_) | ExfatError::TooLarge { .. })
+                    Err(ExfatError::Corrupt(_)
+                        | ExfatError::Damaged(_)
+                        | ExfatError::TooLarge { .. })
                 ),
                 "a folder with {what}: {result:?}"
             );
@@ -1486,11 +1494,11 @@ fn a_small_file_recorded_with_impossible_clusters_is_not_read_or_replaced() {
     let device = &mut damaged.stick.device;
     assert!(matches!(
         volume.read_file(device, None, "victim.iso", 1 << 20),
-        Err(ExfatError::Corrupt(_))
+        Err(ExfatError::Corrupt(_) | ExfatError::Damaged(_))
     ));
     assert!(matches!(
         volume.write_file(device, None, "victim.iso", b"new", NOW),
-        Err(ExfatError::Corrupt(_))
+        Err(ExfatError::Corrupt(_) | ExfatError::Damaged(_))
     ));
     assert!(before == damaged.stick.sectors(0, damaged.stick.region.sectors));
 
@@ -1529,15 +1537,15 @@ fn a_file_whose_entries_reach_into_the_next_file_is_refused() {
     let device = &mut damaged.stick.device;
     assert!(matches!(
         volume.list(device, None),
-        Err(ExfatError::Corrupt(_))
+        Err(ExfatError::Corrupt(_) | ExfatError::Damaged(_))
     ));
     assert!(matches!(
         volume.delete(device, None, "victim.iso"),
-        Err(ExfatError::Corrupt(_))
+        Err(ExfatError::Corrupt(_) | ExfatError::Damaged(_))
     ));
     assert!(matches!(
         volume.write_file(device, None, "victim.iso", b"new", NOW),
-        Err(ExfatError::Corrupt(_))
+        Err(ExfatError::Corrupt(_) | ExfatError::Damaged(_))
     ));
     assert!(before == damaged.stick.sectors(0, damaged.stick.region.sectors));
 }
@@ -1568,11 +1576,11 @@ fn a_file_that_claims_the_clusters_of_its_own_folder_is_not_freed() {
     let folder = Some("BootPilot");
     assert!(matches!(
         volume.delete(device, folder, "victim.iso"),
-        Err(ExfatError::Corrupt(_))
+        Err(ExfatError::Corrupt(_) | ExfatError::Damaged(_))
     ));
     assert!(matches!(
         volume.write_file(device, folder, "victim.iso", b"new", NOW),
-        Err(ExfatError::Corrupt(_))
+        Err(ExfatError::Corrupt(_) | ExfatError::Damaged(_))
     ));
     assert!(before == damaged.stick.sectors(0, damaged.stick.region.sectors));
 }
@@ -1587,11 +1595,311 @@ fn a_file_that_claims_free_clusters_is_not_freed_or_replaced() {
     let device = &mut damaged.stick.device;
     assert!(matches!(
         volume.delete(device, None, "victim.iso"),
-        Err(ExfatError::Corrupt(_))
+        Err(ExfatError::Corrupt(_) | ExfatError::Damaged(_))
     ));
     assert!(matches!(
         volume.write_file(device, None, "victim.iso", b"new", NOW),
-        Err(ExfatError::Corrupt(_))
+        Err(ExfatError::Corrupt(_) | ExfatError::Damaged(_))
     ));
+    assert!(before == damaged.stick.sectors(0, damaged.stick.region.sectors));
+}
+
+// --- The examination made before a volume is changed --------------------
+
+/// A device that counts what is read from it.
+struct Counting<'a> {
+    inner: &'a mut EmulatedBlockDevice,
+    reads: u64,
+    bytes: u64,
+    writes: u64,
+}
+
+impl BlockDevice for Counting<'_> {
+    fn facts(&self) -> &DeviceFacts {
+        self.inner.facts()
+    }
+    fn read_blocks(
+        &mut self,
+        lba: u64,
+        buf: &mut [u8],
+    ) -> Result<(), bootpilot_usbio::DeviceError> {
+        self.reads += 1;
+        self.bytes += buf.len() as u64;
+        self.inner.read_blocks(lba, buf)
+    }
+    fn write_blocks(&mut self, lba: u64, data: &[u8]) -> Result<(), bootpilot_usbio::DeviceError> {
+        self.writes += 1;
+        self.inner.write_blocks(lba, data)
+    }
+    fn flush(&mut self) -> Result<(), bootpilot_usbio::DeviceError> {
+        self.inner.flush()
+    }
+}
+
+#[test]
+fn examining_a_volume_with_thousands_of_files_reads_little() {
+    // A 4 GiB volume with the 128 KiB clusters of a large drive: 100
+    // folders of 30 files each, 100 more files in the top folder, and one
+    // file of 1.5 GiB in two pieces, held together by 12,000 FAT entries.
+    // File data is never written: the image file stays sparse.
+    let mut stick = Stick::formatted(4096, 256);
+    let mut volume = stick.open();
+    let device = &mut stick.device;
+    let mut add = |volume: &mut Volume, folder: Option<&str>, name: &str, size: u64| {
+        let allocation = volume.allocate(device, folder, name, size).unwrap();
+        volume.commit(device, &allocation, NOW).unwrap();
+    };
+    add(&mut volume, None, "first.bin", 500 << 20);
+    add(&mut volume, None, "wall.bin", 1);
+    volume.delete(&mut stick.device, None, "first.bin").unwrap();
+    let device = &mut stick.device;
+    let mut add = |volume: &mut Volume, folder: Option<&str>, name: &str, size: u64| {
+        let allocation = volume.allocate(device, folder, name, size).unwrap();
+        volume.commit(device, &allocation, NOW).unwrap();
+    };
+    for index in 0..100 {
+        add(
+            &mut volume,
+            None,
+            &format!("photo of the holidays {index:04}.jpg"),
+            300_000,
+        );
+    }
+    for folder in 0..100 {
+        let name = format!("Folder number {folder:03}");
+        volume.create_folder(&mut stick.device, &name, NOW).unwrap();
+        let device = &mut stick.device;
+        for index in 0..30 {
+            let file = format!("a document with a usual name {index:02}.odt");
+            let allocation = volume.allocate(device, Some(&name), &file, 70_000).unwrap();
+            volume.commit(device, &allocation, NOW).unwrap();
+        }
+    }
+    let free = volume.free_bytes();
+    let device = &mut stick.device;
+    let allocation = volume
+        .allocate(device, None, "in two pieces.iso", free - (64 << 20))
+        .unwrap();
+    assert_eq!(volume.extents(&allocation).len(), 2);
+    volume.commit(device, &allocation, NOW).unwrap();
+
+    let volume = stick.open();
+    let mut counting = Counting {
+        inner: &mut stick.device,
+        reads: 0,
+        bytes: 0,
+        writes: 0,
+    };
+    let started = std::time::Instant::now();
+    let items = volume.census(&mut counting).unwrap();
+    let took = started.elapsed();
+    let files = items.iter().filter(|item| item.kind == Kind::File).count();
+    let folders = items
+        .iter()
+        .filter(|item| item.kind == Kind::Folder)
+        .count();
+    eprintln!(
+        "examined {files} files in {folders} folders: {} reads, {} bytes, {took:?}",
+        counting.reads, counting.bytes
+    );
+    assert_eq!((files, folders), (3102, 101));
+    assert_eq!(counting.writes, 0);
+    // The entries of 3,100 files are some 600 kB; the FAT of the file in
+    // pieces is read 64 KiB at a time. The folders' unused space is not
+    // read: 101 folders of one cluster each would be 13 MB.
+    assert!(counting.bytes < 3 << 20, "{} bytes read", counting.bytes);
+    assert!(counting.reads < 600, "{} reads", counting.reads);
+    stick.assert_fsck_clean();
+}
+
+#[test]
+fn a_volume_that_contradicts_itself_is_not_written_to() {
+    // Two files, the second in three clusters, and a folder with a file.
+    let build = || {
+        let mut damaged = Damaged::new();
+        damaged.stick.add("second.iso", &[7; 9000]).unwrap();
+        let mut volume = damaged.stick.open();
+        volume
+            .create_folder(&mut damaged.stick.device, "Photos", NOW)
+            .unwrap();
+        damaged
+            .stick
+            .add_in(Some("Photos"), "one.jpg", &[9; 100])
+            .unwrap();
+        damaged
+    };
+    // Entry 4 of the top folder is the stream entry of victim.iso, entry
+    // 7 that of second.iso: three entries of the volume come first.
+    type Change = fn(&mut [u8]);
+    let changes: [(&str, Change, &str); 6] = [
+        (
+            "two files in the same clusters",
+            |root| {
+                let first: [u8; 4] = root[4 * ENTRY_LEN + 20..][..4].try_into().unwrap();
+                root[7 * ENTRY_LEN + 20..][..4].copy_from_slice(&first);
+            },
+            "also belongs to something else",
+        ),
+        (
+            "a file in clusters that are free",
+            |root| root[7 * ENTRY_LEN + 20..][..4].copy_from_slice(&1000u32.to_le_bytes()),
+            "marked as free",
+        ),
+        (
+            "a file written further than it is long",
+            |root| root[7 * ENTRY_LEN + 8..][..8].copy_from_slice(&9001u64.to_le_bytes()),
+            "written further than it is long",
+        ),
+        (
+            "a wrong name hash",
+            |root| root[7 * ENTRY_LEN + 4] ^= 1,
+            "wrong name hash",
+        ),
+        (
+            "an empty file with clusters",
+            |root| {
+                root[7 * ENTRY_LEN + 8..][..8].fill(0);
+                root[7 * ENTRY_LEN + 24..][..8].fill(0);
+            },
+            "empty and yet recorded with clusters",
+        ),
+        (
+            "a file in one run that says the FAT holds it together",
+            // The FAT was never written for it: its chain leads nowhere.
+            |root| root[7 * ENTRY_LEN + 1] &= !2,
+            "second.iso",
+        ),
+    ];
+    for (what, change, why) in changes {
+        let mut damaged = build();
+        damaged.edit_root(change);
+        let before = damaged.stick.sectors(0, damaged.stick.region.sectors);
+        let mut volume = damaged.stick.open();
+        let device = &mut damaged.stick.device;
+
+        let found = volume.verify(device);
+        match &found {
+            Err(ExfatError::Damaged(problem)) => {
+                assert!(problem.contains(why), "{what}: {problem}")
+            }
+            other => panic!("{what}: {other:?}"),
+        }
+        // Whatever is asked, and wherever on the volume: nothing is
+        // written. Reading still works.
+        let refused = |result: Result<(), ExfatError>| assert_eq!(result, found, "{what}");
+        refused(volume.allocate(device, None, "new.iso", 10).map(drop));
+        refused(
+            volume
+                .allocate(device, Some("Photos"), "new.jpg", 10)
+                .map(drop),
+        );
+        refused(volume.delete(device, None, "victim.iso"));
+        refused(volume.delete(device, Some("Photos"), "one.jpg"));
+        refused(volume.create_folder(device, "New", NOW));
+        refused(volume.write_file(device, Some("Photos"), "new.txt", b"x", NOW));
+        refused(volume.move_into(device, "victim.iso", "Photos"));
+        assert_eq!(
+            volume.list(device, Some("Photos")).unwrap().len(),
+            1,
+            "{what}"
+        );
+        assert!(
+            before == damaged.stick.sectors(0, damaged.stick.region.sectors),
+            "{what}: the volume was written to"
+        );
+    }
+}
+
+#[test]
+fn damage_deep_inside_a_folder_the_operation_never_opens_stops_it_too() {
+    let mut damaged = Damaged::new();
+    let mut volume = damaged.stick.open();
+    volume
+        .create_folder(&mut damaged.stick.device, "Photos", NOW)
+        .unwrap();
+    volume
+        .create_folder(&mut damaged.stick.device, "BootPilot", NOW)
+        .unwrap();
+    damaged
+        .stick
+        .add_in(Some("Photos"), "one.jpg", &[9; 100])
+        .unwrap();
+
+    // one.jpg, inside Photos, is said to lie where victim.iso does.
+    let root = damaged
+        .stick
+        .sectors(damaged.cluster(damaged.root_cluster), 8);
+    let victim_first: [u8; 4] = root[4 * ENTRY_LEN + 20..][..4].try_into().unwrap();
+    let photos_first = u32::from_le_bytes(root[7 * ENTRY_LEN + 20..][..4].try_into().unwrap());
+    let at = damaged.cluster(photos_first);
+    let mut entries = damaged.stick.sectors(at, 1);
+    entries[ENTRY_LEN + 20..ENTRY_LEN + 24].copy_from_slice(&victim_first);
+    let sum = entry_set_checksum(&entries[..3 * ENTRY_LEN]);
+    entries[2..4].copy_from_slice(&sum.to_le_bytes());
+    damaged.stick.put(at, &entries);
+
+    let before = damaged.stick.sectors(0, damaged.stick.region.sectors);
+    let mut volume = damaged.stick.open();
+    let device = &mut damaged.stick.device;
+    // Deleting victim.iso would free a cluster that one.jpg points at.
+    assert!(matches!(
+        volume.delete(device, None, "victim.iso"),
+        Err(ExfatError::Damaged(_))
+    ));
+    assert!(matches!(
+        volume.allocate(device, Some("BootPilot"), "new.iso", 10),
+        Err(ExfatError::Damaged(_))
+    ));
+    assert!(before == damaged.stick.sectors(0, damaged.stick.region.sectors));
+}
+
+#[test]
+fn clusters_in_use_that_belong_to_nothing_are_no_reason_to_refuse() {
+    // What an interrupted copy leaves: space marked as taken, no file.
+    let mut damaged = Damaged::new();
+    let bitmap = damaged.heap;
+    let mut sector = damaged.stick.sectors(bitmap, 1);
+    sector[100] = 0xFF;
+    damaged.stick.put(bitmap, &sector);
+
+    let volume = damaged.stick.open();
+    let free = volume.free_bytes();
+    assert_eq!(volume.verify(&mut damaged.stick.device), Ok(()));
+    damaged.stick.add("more.iso", &[1; 5000]).unwrap();
+    let mut volume = damaged.stick.open();
+    volume
+        .delete(&mut damaged.stick.device, None, "victim.iso")
+        .unwrap();
+    assert_eq!(volume.free_bytes(), free - 8192 + 12_288);
+    assert_eq!(damaged.stick.names(), ["more.iso"]);
+}
+
+#[test]
+fn a_folder_with_entries_after_its_end_is_read_but_not_written_to() {
+    // The first file's entry is turned into the mark that ends a folder:
+    // the files after it are still there, and no longer listed.
+    let mut damaged = Damaged::new();
+    damaged.stick.add("after.iso", &[3; 100]).unwrap();
+    damaged.edit_root(|root| {
+        let file = root
+            .chunks(ENTRY_LEN)
+            .position(|entry| entry[0] == ENTRY_FILE)
+            .unwrap();
+        root[file * ENTRY_LEN] = 0;
+    });
+    let before = damaged.stick.sectors(0, damaged.stick.region.sectors);
+    let mut volume = damaged.stick.open();
+    let device = &mut damaged.stick.device;
+    assert_eq!(volume.list(device, None), Ok(vec![]));
+    for result in [
+        volume.allocate(device, None, "new.iso", 10).map(drop),
+        volume.create_folder(device, "BootPilot", NOW),
+        volume.write_file(device, None, "new.txt", b"x", NOW),
+    ] {
+        match result {
+            Err(ExfatError::Damaged(why)) => assert!(why.contains("after the one that ends it")),
+            other => panic!("{other:?}"),
+        }
+    }
     assert!(before == damaged.stick.sectors(0, damaged.stick.region.sectors));
 }

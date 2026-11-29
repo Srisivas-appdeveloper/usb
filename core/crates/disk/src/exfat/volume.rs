@@ -14,6 +14,8 @@
 //! Until the last step the volume is exactly as it was, so an interrupted
 //! copy leaves no half-written file behind.
 
+use std::cell::Cell;
+
 use bootpilot_usbio::BlockDevice;
 
 use super::{
@@ -39,7 +41,7 @@ const VOLUME_FLAGS_OFFSET: usize = 106;
 /// Upper bound on the size of a folder that is read into memory, and that
 /// a folder is grown to: room for some 80,000 files. A folder of one
 /// cluster is always read, whatever the cluster size.
-const MAX_FOLDER_BYTES: u64 = 8 << 20;
+pub const MAX_FOLDER_BYTES: u64 = 8 << 20;
 
 /// A file or folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,9 +54,9 @@ pub struct FileInfo {
 
 /// A run of consecutive clusters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Run {
-    first: u32,
-    clusters: u32,
+pub(super) struct Run {
+    pub(super) first: u32,
+    pub(super) clusters: u32,
 }
 
 /// A contiguous stretch of the device that belongs to a file.
@@ -74,14 +76,20 @@ pub struct Allocation {
 }
 
 #[derive(Debug, Clone)]
-struct Found {
-    info: FileInfo,
+pub(super) struct Found {
+    pub(super) info: FileInfo,
+    /// The name as it is stored.
+    pub(super) units: Vec<u16>,
+    /// The hash of the name that is stored with it.
+    pub(super) name_hash: u16,
+    /// The flags of the stream entry.
+    pub(super) flags: u8,
     /// How much of the file has been written; the rest reads as zeros.
-    valid_size: u64,
+    pub(super) valid_size: u64,
     folder_offset: usize,
     entries: usize,
-    first_cluster: u32,
-    contiguous: bool,
+    pub(super) first_cluster: u32,
+    pub(super) contiguous: bool,
 }
 
 /// A folder as read from the drive.
@@ -94,14 +102,21 @@ struct Dir {
 }
 
 pub struct Volume {
-    region: Region,
-    fat_offset: u64,
-    heap_offset: u64,
-    cluster_sectors: u64,
-    cluster_count: u32,
+    pub(super) region: Region,
+    pub(super) fat_offset: u64,
+    pub(super) heap_offset: u64,
+    pub(super) cluster_sectors: u64,
+    pub(super) cluster_count: u32,
     /// Clusters of the top folder, in order.
-    root_clusters: Vec<u32>,
-    bitmap_clusters: Vec<u32>,
+    pub(super) root_clusters: Vec<u32>,
+    pub(super) bitmap_clusters: Vec<u32>,
+    pub(super) upcase_clusters: Vec<u32>,
+    /// Whether the whole volume has been examined and found consistent
+    /// since it was opened or last changed. Nothing is written before.
+    sound: Cell<bool>,
+    /// Set while a change is under way. A change that did not reach its
+    /// end leaves the volume to be examined again.
+    changing: Cell<bool>,
     /// One bit per cluster, set when the cluster is in use.
     bitmap: Vec<u8>,
     upcase: Vec<u16>,
@@ -164,6 +179,9 @@ impl Volume {
             cluster_count: field(92),
             root_clusters: Vec::new(),
             bitmap_clusters: Vec::new(),
+            upcase_clusters: Vec::new(),
+            sound: Cell::new(false),
+            changing: Cell::new(false),
             bitmap: Vec::new(),
             upcase: Vec::new(),
             system_clusters: Vec::new(),
@@ -263,10 +281,11 @@ impl Volume {
 
         // The volume's own clusters must be marked as in use. If they were
         // not, the next file added would be written over them.
+        volume.upcase_clusters = upcase_clusters;
         volume.system_clusters = [
             volume.root_clusters.as_slice(),
             volume.bitmap_clusters.as_slice(),
-            upcase_clusters.as_slice(),
+            volume.upcase_clusters.as_slice(),
         ]
         .concat();
         volume.system_clusters.sort_unstable();
@@ -365,11 +384,12 @@ impl Volume {
         name: &str,
         size: u64,
     ) -> Result<Allocation, ExfatError> {
+        self.require_sound(device)?;
         let units = validate_name(name)?;
         if size == 0 {
             return Err(ExfatError::EmptyFile);
         }
-        let dir = self.dir(device, folder)?;
+        let dir = self.dir_to_change(device, folder)?;
         if self.lookup(&dir, name)?.is_some() {
             return Err(ExfatError::NameExists(name.to_string()));
         }
@@ -405,7 +425,8 @@ impl Volume {
         allocation: &Allocation,
         modified_unix_seconds: u64,
     ) -> Result<(), ExfatError> {
-        let mut dir = self.dir(device, allocation.folder.as_deref())?;
+        self.require_sound(device)?;
+        let mut dir = self.dir_to_change(device, allocation.folder.as_deref())?;
         self.set_dirty(device, true)?;
         self.record_runs(device, &allocation.runs)?;
         let set = self.build_entry_set(
@@ -430,7 +451,8 @@ impl Volume {
         folder: Option<&str>,
         name: &str,
     ) -> Result<(), ExfatError> {
-        let dir = self.dir(device, folder)?;
+        self.require_sound(device)?;
+        let dir = self.dir_to_change(device, folder)?;
         let found = self
             .lookup(&dir, name)?
             .ok_or_else(|| ExfatError::NotFound(name.to_string()))?;
@@ -457,8 +479,9 @@ impl Volume {
         name: &str,
         modified_unix_seconds: u64,
     ) -> Result<(), ExfatError> {
+        self.require_sound(device)?;
         let units = validate_name(name)?;
-        let mut top = self.dir(device, None)?;
+        let mut top = self.dir_to_change(device, None)?;
         if self.lookup(&top, name)?.is_some() {
             return Err(ExfatError::NameExists(name.to_string()));
         }
@@ -540,11 +563,12 @@ impl Volume {
         data: &[u8],
         modified_unix_seconds: u64,
     ) -> Result<(), ExfatError> {
+        self.require_sound(device)?;
         let units = validate_name(name)?;
         if data.is_empty() {
             return Err(ExfatError::EmptyFile);
         }
-        let mut dir = self.dir(device, folder)?;
+        let mut dir = self.dir_to_change(device, folder)?;
         let existing = self.lookup(&dir, name)?;
         if existing.as_ref().is_some_and(|old| old.info.is_directory) {
             return Err(ExfatError::NotAFile(name.to_string()));
@@ -608,14 +632,15 @@ impl Volume {
         name: &str,
         folder: &str,
     ) -> Result<(), ExfatError> {
-        let top = self.dir(device, None)?;
+        self.require_sound(device)?;
+        let top = self.dir_to_change(device, None)?;
         let found = self
             .lookup(&top, name)?
             .ok_or_else(|| ExfatError::NotFound(name.to_string()))?;
         if found.info.is_directory {
             return Err(ExfatError::NotAFile(name.to_string()));
         }
-        let mut target = self.dir(device, Some(folder))?;
+        let mut target = self.dir_to_change(device, Some(folder))?;
         if self.lookup(&target, name)?.is_some() {
             return Err(ExfatError::NameExists(name.to_string()));
         }
@@ -692,6 +717,43 @@ impl Volume {
             clusters,
             link: Some(found),
         })
+    }
+
+    /// Checks, without writing, that the volume is consistent and that
+    /// the top folder (`None`) or a folder in it is fit to be changed. An
+    /// operation on a folder that passes is not refused for the state of
+    /// the volume later.
+    pub fn check_changeable(
+        &self,
+        device: &mut dyn BlockDevice,
+        folder: Option<&str>,
+    ) -> Result<(), ExfatError> {
+        self.require_sound(device)?;
+        self.dir_to_change(device, folder).map(drop)
+    }
+
+    /// Reads a folder that is about to be changed, and makes sure that
+    /// nothing follows the entry that ends it. New entries are written
+    /// where a folder ends; what lay beyond would become part of the
+    /// folder again, whatever it is.
+    fn dir_to_change(
+        &self,
+        device: &mut dyn BlockDevice,
+        folder: Option<&str>,
+    ) -> Result<Dir, ExfatError> {
+        let dir = self.dir(device, folder)?;
+        let entries = dir.data.as_chunks::<ENTRY_LEN>().0;
+        if let Some(end) = entries.iter().position(|entry| entry[0] == 0) {
+            if entries[end..].iter().any(|entry| entry[0] != 0) {
+                return Err(ExfatError::Damaged(format!(
+                    "{} has entries after the one that ends it",
+                    folder.map_or("the top folder".to_string(), |name| format!(
+                        "the folder {name}"
+                    ))
+                )));
+            }
+        }
+        Ok(dir)
     }
 
     /// Finds `name` in a folder, the way exFAT compares names.
@@ -931,7 +993,7 @@ impl Volume {
     // --- Folder entries ------------------------------------------------
 
     /// Finds the files and folders among raw folder entries.
-    fn scan(&self, root: &[u8]) -> Result<Vec<Found>, ExfatError> {
+    pub(super) fn scan(&self, root: &[u8]) -> Result<Vec<Found>, ExfatError> {
         let mut found = Vec::new();
         let mut offset = 0;
         while offset + ENTRY_LEN <= root.len() {
@@ -986,9 +1048,16 @@ impl Volume {
                         .map(|pair| u16::from_le_bytes([pair[0], pair[1]])),
                 );
             }
+            if name_length == 0 || units.len() < name_length {
+                return Err(ExfatError::Corrupt(
+                    "a file's name is not as long as its entry says".into(),
+                ));
+            }
             units.truncate(name_length);
 
             found.push(Found {
+                name_hash: u16::from_le_bytes([stream[4], stream[5]]),
+                flags: stream[1],
                 info: FileInfo {
                     name: String::from_utf16_lossy(&units),
                     size: u64::from_le_bytes([
@@ -1006,6 +1075,7 @@ impl Volume {
                 entries,
                 first_cluster: u32::from_le_bytes([stream[20], stream[21], stream[22], stream[23]]),
                 contiguous: stream[1] & FLAG_NO_FAT_CHAIN != 0,
+                units,
             });
             offset += entries * ENTRY_LEN;
         }
@@ -1065,7 +1135,7 @@ impl Volume {
             .collect()
     }
 
-    fn name_hash(&self, units: &[u16]) -> u16 {
+    pub(super) fn name_hash(&self, units: &[u16]) -> u16 {
         self.fold_case(units)
             .iter()
             .flat_map(|unit| unit.to_le_bytes())
@@ -1132,6 +1202,13 @@ impl Volume {
     /// goes through here and is refused if it would land outside the
     /// volume's region, whatever led to it.
     fn write(&self, device: &mut dyn BlockDevice, lba: u64, data: &[u8]) -> Result<(), ExfatError> {
+        // No path leads here without the examination; this makes sure
+        // that none ever does.
+        if !self.sound.get() {
+            return Err(ExfatError::Unchecked(
+                "a write was attempted before the volume was examined".into(),
+            ));
+        }
         let sectors = (data.len() / SECTOR) as u64;
         let end = self.region.start_lba + self.region.sectors;
         if lba < self.region.start_lba || lba.checked_add(sectors).is_none_or(|last| last > end) {
@@ -1142,18 +1219,18 @@ impl Volume {
         write_sectors(device, lba, data)
     }
 
-    fn cluster_lba(&self, cluster: u32) -> u64 {
+    pub(super) fn cluster_lba(&self, cluster: u32) -> u64 {
         self.region.start_lba
             + self.heap_offset
             + u64::from(cluster - FIRST_CLUSTER) * self.cluster_sectors
     }
 
-    fn is_valid_cluster(&self, cluster: u32) -> bool {
+    pub(super) fn is_valid_cluster(&self, cluster: u32) -> bool {
         cluster >= FIRST_CLUSTER && cluster - FIRST_CLUSTER < self.cluster_count
     }
 
     /// Whether the cluster with this zero-based index is in use.
-    fn is_used(&self, index: u32) -> bool {
+    pub(super) fn is_used(&self, index: u32) -> bool {
         self.bitmap[index as usize / 8] & (1 << (index % 8)) != 0
     }
 
@@ -1267,11 +1344,13 @@ impl Volume {
         let last_sector = (first + run.clusters - 1) as usize / 8 / SECTOR;
         for sector in first_sector..=last_sector {
             let start = sector * SECTOR;
-            let mut data = vec![0u8; SECTOR];
             let end = (start + SECTOR).min(self.bitmap.len());
-            data[..end - start].copy_from_slice(&self.bitmap[start..end]);
             let cluster = self.bitmap_clusters[start / cluster_bytes];
             let lba = self.cluster_lba(cluster) + (start % cluster_bytes / SECTOR) as u64;
+            // What follows the last cluster's bit in the sector is not
+            // the bitmap's and stays as it is.
+            let mut data = read_sectors(device, lba, 1)?;
+            data[..end - start].copy_from_slice(&self.bitmap[start..end]);
             self.write(device, lba, &data)?;
         }
         Ok(())
@@ -1321,7 +1400,26 @@ impl Volume {
         runs
     }
 
+    /// Examines the whole volume unless that has been done since it was
+    /// opened or last changed. Every operation that leads to a write
+    /// starts here; an inconsistent volume stops it before anything is
+    /// written.
+    fn require_sound(&self, device: &mut dyn BlockDevice) -> Result<(), ExfatError> {
+        if self.changing.get() {
+            self.sound.set(false);
+        }
+        if !self.sound.get() {
+            self.verify(device)?;
+            self.sound.set(true);
+            self.changing.set(false);
+        }
+        Ok(())
+    }
+
     fn set_dirty(&self, device: &mut dyn BlockDevice, dirty: bool) -> Result<(), ExfatError> {
+        if dirty {
+            self.changing.set(true);
+        }
         let mut boot = read_sectors(device, self.region.start_lba, 1)?;
         let mut flags =
             u16::from_le_bytes([boot[VOLUME_FLAGS_OFFSET], boot[VOLUME_FLAGS_OFFSET + 1]]);
@@ -1334,6 +1432,8 @@ impl Volume {
         self.write(device, self.region.start_lba, &boot)?;
         if dirty {
             device.flush()?;
+        } else {
+            self.changing.set(false);
         }
         Ok(())
     }
@@ -1370,7 +1470,7 @@ pub fn check_name(name: &str) -> Result<(), ExfatError> {
 }
 
 /// Groups clusters into runs of consecutive numbers.
-fn to_runs(clusters: &[u32]) -> Vec<Run> {
+pub(super) fn to_runs(clusters: &[u32]) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
     for &cluster in clusters {
         match runs.last_mut() {

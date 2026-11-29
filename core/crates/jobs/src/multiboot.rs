@@ -184,15 +184,11 @@ fn execute(
         // changed is found out before the copy, the change itself is made
         // after it: until the image is there, the boot menu stays as it is.
         let mut volume = library::open(device.as_mut()).map_err(library_error)?;
-        // An image that cannot fit is refused before the folders it would
-        // go into are made: a refusal leaves the drive exactly as it was.
-        let room = library::room(device.as_mut(), &volume).map_err(library_error)?;
-        if image_len > room {
-            return Err(filesystem_error(ExfatError::NoSpace {
-                needed: image_len,
-                free: room,
-            }));
-        }
+        // An image that cannot be added is refused before the folders it
+        // would go into are made: a refusal leaves the drive exactly as
+        // it was.
+        library::check_add(device.as_mut(), &volume, &job.image_name, image_len)
+            .map_err(library_error)?;
         let pending =
             library::prepare(device.as_mut(), &mut volume, unix_now()).map_err(library_error)?;
         let allocation = volume
@@ -641,7 +637,9 @@ fn filesystem_error(error: ExfatError) -> JobError {
         ExfatError::EmptyFile => ErrorCode::ImageInvalid,
         ExfatError::NameExists(_) => ErrorCode::ImageExists,
         ExfatError::BadGeometry(_) => ErrorCode::UnsupportedDevice,
+        ExfatError::Damaged(_) => ErrorCode::VolumeDamaged,
         ExfatError::NotExfat(_)
+        | ExfatError::Unchecked(_)
         | ExfatError::Corrupt(_)
         | ExfatError::DirectoryFull
         | ExfatError::NotAFolder(_)
@@ -1219,8 +1217,72 @@ mod tests {
         let mut device = bench.device(Faults::default());
         assert_eq!(
             delete_image(device.as_mut(), "one.iso").unwrap_err().code,
-            ErrorCode::FilesystemError
+            ErrorCode::VolumeDamaged
         );
+    }
+
+    #[test]
+    fn a_drive_whose_file_system_contradicts_itself_is_shown_and_never_written_to() {
+        let bench = Bench::new(300);
+        bench.set_up_with("one.iso", &image(MIB));
+        bench.put(None, "mine.txt", b"a file of the user's");
+        bench.put(None, "old.iso", &image(MIB));
+
+        // The user's file is made to point at the clusters of the image:
+        // two files in the same place. Its entry is found by its name,
+        // and the checksum of its entries made right again.
+        let mut stick = bench.stick();
+        let find = |stick: &[u8], name: &str| {
+            let units: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            stick
+                .windows(units.len())
+                .position(|window| window == units)
+                .unwrap()
+                - 2
+                - 64
+        };
+        let (mine, image_set) = (find(&stick, "mine.txt"), find(&stick, "one.iso"));
+        let first: [u8; 4] = stick[image_set + 32 + 20..][..4].try_into().unwrap();
+        stick[mine + 32 + 20..mine + 32 + 24].copy_from_slice(&first);
+        let mut sum = 0u16;
+        for (index, &byte) in stick[mine..mine + 96].iter().enumerate() {
+            if index != 2 && index != 3 {
+                sum = sum.rotate_right(1).wrapping_add(u16::from(byte));
+            }
+        }
+        stick[mine + 2..mine + 4].copy_from_slice(&sum.to_le_bytes());
+        fs::write(bench.stick_path(), &stick).unwrap();
+
+        // The drive can be looked at, and says what is wrong with it.
+        let found = bench.found();
+        assert_eq!(found.images.len(), 1);
+        assert!(found
+            .damage
+            .as_ref()
+            .unwrap()
+            .contains("also belongs to something else"));
+
+        // Nothing that writes is carried out, whichever part of the drive
+        // it concerns.
+        let state = bench.add("new.iso", &image(MIB), Faults::default(), Answer::Correct);
+        assert_eq!(state, JobState::Failed);
+        let error = bench.last_event().error.unwrap();
+        assert_eq!(error.code, ErrorCode::VolumeDamaged);
+        assert!(error.hint.contains("Repair the drive on a computer"));
+        let mut device = bench.device(Faults::default());
+        assert_eq!(
+            delete_image(device.as_mut(), "one.iso").unwrap_err().code,
+            ErrorCode::VolumeDamaged
+        );
+        assert_eq!(
+            move_images(device.as_mut()).unwrap_err().code,
+            ErrorCode::VolumeDamaged
+        );
+        assert!(bench.stick() == stick, "the damaged drive was written to");
+
+        // Setting it up again is still possible: that erases it.
+        bench.set_up_with("fresh.iso", &image(MIB));
+        assert_eq!(bench.found().damage, None);
     }
 
     #[test]
@@ -1442,7 +1504,7 @@ mod tests {
         );
         assert!(!found.menu_limited);
         // Room for the two folders, the settings and a spare cluster.
-        assert_eq!(found.room_bytes, found.free_bytes - 4 * 32 * 1024);
+        assert_eq!(found.room_bytes, found.free_bytes - 5 * 32 * 1024);
         assert_eq!(bench.stick(), before);
 
         // Adding an image makes the folder and the settings, and leaves
@@ -1756,8 +1818,9 @@ mod tests {
         assert_eq!(state, JobState::Done, "{:?}", bench.last_event());
         let found = bench.found();
         assert!(found.menu_limited);
-        // The cluster kept spare for the settings folder was not needed.
-        assert_eq!(found.free_bytes, 32 * 1024);
+        // The clusters kept spare, should the top folder or the settings
+        // folder have to grow, were not needed.
+        assert_eq!(found.free_bytes, 2 * 32 * 1024);
         assert_eq!(found.room_bytes, found.free_bytes);
         bench.assert_data_partition_clean();
     }

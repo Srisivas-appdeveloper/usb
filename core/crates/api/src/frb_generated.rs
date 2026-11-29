@@ -1268,6 +1268,7 @@ impl SseDecode for crate::api::Library {
         let mut var_loose = <Vec<crate::api::LibraryItem>>::sse_decode(deserializer);
         let mut var_looseNotice = <Option<String>>::sse_decode(deserializer);
         let mut var_settingsProblem = <Option<String>>::sse_decode(deserializer);
+        let mut var_damage = <Option<String>>::sse_decode(deserializer);
         let mut var_imagesBytes = <i64>::sse_decode(deserializer);
         let mut var_otherBytes = <i64>::sse_decode(deserializer);
         let mut var_freeBytes = <i64>::sse_decode(deserializer);
@@ -1279,6 +1280,7 @@ impl SseDecode for crate::api::Library {
             loose: var_loose,
             loose_notice: var_looseNotice,
             settings_problem: var_settingsProblem,
+            damage: var_damage,
             images_bytes: var_imagesBytes,
             other_bytes: var_otherBytes,
             free_bytes: var_freeBytes,
@@ -1970,6 +1972,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Library {
             self.loose.into_into_dart().into_dart(),
             self.loose_notice.into_into_dart().into_dart(),
             self.settings_problem.into_into_dart().into_dart(),
+            self.damage.into_into_dart().into_dart(),
             self.images_bytes.into_into_dart().into_dart(),
             self.other_bytes.into_into_dart().into_dart(),
             self.free_bytes.into_into_dart().into_dart(),
@@ -2386,6 +2389,7 @@ impl SseEncode for crate::api::Library {
         <Vec<crate::api::LibraryItem>>::sse_encode(self.loose, serializer);
         <Option<String>>::sse_encode(self.loose_notice, serializer);
         <Option<String>>::sse_encode(self.settings_problem, serializer);
+        <Option<String>>::sse_encode(self.damage, serializer);
         <i64>::sse_encode(self.images_bytes, serializer);
         <i64>::sse_encode(self.other_bytes, serializer);
         <i64>::sse_encode(self.free_bytes, serializer);

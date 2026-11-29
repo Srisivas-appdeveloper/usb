@@ -49,6 +49,7 @@ pub enum ErrorCode {
     VentoyConfigInvalid,
     FormatFailed,
     FilesystemError,
+    VolumeDamaged,
     NoSpace,
     ImageNameInvalid,
     ImageExists,
@@ -80,6 +81,7 @@ impl ErrorCode {
             ErrorCode::VentoyConfigInvalid => "VENTOY_CONFIG_INVALID",
             ErrorCode::FormatFailed => "FORMAT_FAILED",
             ErrorCode::FilesystemError => "FILESYSTEM_ERROR",
+            ErrorCode::VolumeDamaged => "VOLUME_DAMAGED",
             ErrorCode::NoSpace => "NO_SPACE",
             ErrorCode::ImageNameInvalid => "IMAGE_NAME_INVALID",
             ErrorCode::ImageExists => "IMAGE_EXISTS",
@@ -159,6 +161,12 @@ impl ErrorCode {
             ErrorCode::FilesystemError => {
                 "Check the drive on a computer, or set it up again as a multiboot drive. \
                  Setting it up again erases it."
+            }
+            ErrorCode::VolumeDamaged => {
+                "BootPilot writes nothing to a drive whose file system contradicts itself, \
+                 because that could destroy files on it. Repair the drive on a computer \
+                 (Windows: chkdsk /f, macOS: First Aid in Disk Utility, Linux: fsck.exfat), \
+                 then try again."
             }
             ErrorCode::NoSpace => "Delete an image from the drive, or use a larger drive.",
             ErrorCode::ImageNameInvalid => {

@@ -81,7 +81,13 @@ What is tested, and how:
   with nonsense, plans and captured links. The code that reads them must
   answer with a typed error: no panic, no endless loop, no absurd
   allocation, and no write outside the partition, which the fuzz drive
-  itself checks on every write.
+  itself checks on every write. Every operation that changes a volume is
+  held to more: it is refused with not one sector written, or it succeeds
+  and then every file outside its own folder is where and what it was,
+  every changed sector is one it had business with, and `fsck.exfat` finds
+  nothing wrong with the result. The "Long fuzz run" workflow does this
+  for half an hour per target, weekly and on pull requests labelled
+  `long-fuzz`.
 - Weekly, `tools/check_catalog.py` asks the publishers' servers whether the
   catalog still matches.
 
@@ -135,6 +141,14 @@ by Ventoy but not listed by the app.
 - A drive is untrusted input. The exFAT driver checks what a volume says
   about itself before acting on it, and refuses any write of its own that
   would land outside the partition it was given.
+- Nothing is written to an existing exFAT volume until all of it has been
+  read and found consistent: every folder's entries and checksums, every
+  file's clusters in range, marked as in use, and belonging to that file
+  alone, every FAT chain as long as its file. A volume that contradicts
+  itself is refused with `VOLUME_DAMAGED` and the advice to repair it on a
+  computer; adding, deleting and moving all stop there, having written
+  nothing. (Space that is marked as used and belongs to no file, which an
+  interrupted copy leaves, is let pass: it cannot lead a write astray.)
 - On a multiboot drive, images are listed, added and deleted only in the
   `/BootPilot` folder. Outside it the core writes one thing, the search
   folder in `ventoy/ventoy.json`, and moves images from the top folder into

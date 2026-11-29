@@ -40,8 +40,11 @@ jobs:
 
   # A drive, a plan and a captured link are untrusted input. Each fuzz
   # target feeds one of them, damaged in every way the fuzzer can think of,
-  # to the code that reads it. This is a short run on every change; run
-  # tools/fuzz.sh for longer on a desktop to search deeper.
+  # to the code that reads it. For the code that changes a volume, the
+  # targets also hold every operation to its promise: refused with nothing
+  # written, or carried out with nothing touched that is not its business,
+  # and fsck.exfat content with the result. This is a short run on every
+  # change; the "Long fuzz run" workflow searches for half an hour.
   fuzz:
     name: Fuzz what is read from drives, plans and links
     runs-on: ubuntu-latest
@@ -55,9 +58,12 @@ jobs:
             core/fuzz/corpus
           key: fuzz-${{ github.run_id }}
           restore-keys: fuzz-
-      - name: Install cargo-fuzz
-        run: command -v cargo-fuzz || cargo install cargo-fuzz@0.13.2 --locked
-      - run: tools/fuzz.sh 40
+      - name: Install cargo-fuzz and the exFAT checker
+        run: |
+          command -v cargo-fuzz || cargo install cargo-fuzz@0.13.2 --locked
+          sudo apt-get update
+          sudo apt-get install -y exfatprogs
+      - run: BOOTPILOT_FUZZ_FSCK="$(command -v fsck.exfat)" tools/fuzz.sh 40
       - uses: actions/upload-artifact@v5
         if: failure()
         with:

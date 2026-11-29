@@ -153,7 +153,8 @@ fn move_images(stick: &str) -> Result<(), String> {
 /// image, `images`, `other`, `total`, all in bytes), whether the boot
 /// `menu` is `limited` to the images folder or shows the `whole-drive`,
 /// one `image SIZE NAME` line per image in the folder and one
-/// `loose SIZE NAME` line per image outside it.
+/// `loose SIZE NAME` line per image outside it. A `damage` line says what
+/// is inconsistent about the file system, if anything is.
 fn list(stick: &str) -> Result<(), String> {
     let mut device = open_stick(stick)?;
     match multiboot::read_library(&mut device).map_err(|error| describe(&error))? {
@@ -177,6 +178,9 @@ fn list(stick: &str) -> Result<(), String> {
             );
             if let Some(problem) = library.config_problem {
                 println!("settings-problem {problem}");
+            }
+            if let Some(problem) = library.damage {
+                println!("damage {problem}");
             }
             for image in library.images {
                 println!("image {} {}", image.size, image.name);

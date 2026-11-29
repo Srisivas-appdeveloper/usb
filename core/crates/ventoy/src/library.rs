@@ -8,7 +8,7 @@
 //! images folder.
 
 pub use bootpilot_disk::exfat::FileInfo;
-use bootpilot_disk::exfat::{ExfatError, Region, Volume};
+use bootpilot_disk::exfat::{ExfatError, Region, Volume, MAX_FOLDER_BYTES};
 use bootpilot_disk::{gpt, mbr};
 use bootpilot_usbio::{BlockDevice, DeviceError};
 use thiserror::Error;
@@ -60,6 +60,9 @@ pub struct Library {
     pub menu_limited: bool,
     /// Why Ventoy's settings file cannot be changed, if it cannot.
     pub config_problem: Option<String>,
+    /// What is inconsistent about the drive's file system, if anything
+    /// is. Nothing is written to such a drive.
+    pub damage: Option<String>,
     /// Space taken by the images in the folder.
     pub images_bytes: u64,
     /// Space taken by everything else that is not the drive's own
@@ -162,11 +165,37 @@ pub fn list(device: &mut dyn BlockDevice) -> Result<Library, LibraryError> {
     describe(device, &volume)
 }
 
-/// The largest image that can be added to an opened Ventoy drive: its
-/// free space less what the images folder and the settings still need.
-/// Reads only.
-pub fn room(device: &mut dyn BlockDevice, volume: &Volume) -> Result<u64, LibraryError> {
-    Ok(describe(device, volume)?.room_bytes)
+/// Checks that an image of `image_bytes` called `name` can be added to an
+/// opened Ventoy drive, and reads only: the file system is consistent,
+/// Ventoy's settings can be changed, there is room, and the images folder
+/// can take a file of that name. An image that passes is not refused
+/// later, when folders have been made for it; one that fails leaves the
+/// drive exactly as it was.
+pub fn check_add(
+    device: &mut dyn BlockDevice,
+    volume: &Volume,
+    name: &str,
+    image_bytes: u64,
+) -> Result<(), LibraryError> {
+    examine(device, volume)?;
+    let found = describe(device, volume)?;
+    if let Some(problem) = found.config_problem {
+        return Err(LibraryError::Config(problem));
+    }
+    if image_bytes > found.room_bytes {
+        return Err(ExfatError::NoSpace {
+            needed: image_bytes,
+            free: found.room_bytes,
+        }
+        .into());
+    }
+    bootpilot_disk::exfat::check_name(name)?;
+    if volume.find(device, None, IMAGES_FOLDER)?.is_some() {
+        // Reserving the space changes nothing and finds what would stop
+        // the image: its name taken, or a folder that cannot grow.
+        volume.allocate(device, Some(IMAGES_FOLDER), name, image_bytes)?;
+    }
+    Ok(())
 }
 
 /// Deletes an image from the images folder of a Ventoy drive.
@@ -183,16 +212,50 @@ pub fn delete(device: &mut dyn BlockDevice, name: &str) -> Result<(), LibraryErr
 /// moved if one of them has the name of an image already in the folder.
 pub fn move_loose(device: &mut dyn BlockDevice, now: u64) -> Result<(), LibraryError> {
     let mut volume = open(device)?;
-    let loose = describe(device, &volume)?.loose;
-    let pending = prepare(device, &mut volume, now)?;
-    for image in &loose {
-        if volume
-            .find(device, Some(IMAGES_FOLDER), &image.name)?
-            .is_some()
-        {
-            return Err(ExfatError::NameExists(image.name.clone()).into());
+    // Everything that could stop the move is found out before the first
+    // write: the move is made as a whole or not begun.
+    examine(device, &volume)?;
+    let found = describe(device, &volume)?;
+    if let Some(problem) = found.config_problem {
+        return Err(LibraryError::Config(problem));
+    }
+    let loose = found.loose;
+    let folder = volume.find(device, None, IMAGES_FOLDER)?;
+    if folder.is_some() {
+        for image in &loose {
+            if volume
+                .find(device, Some(IMAGES_FOLDER), &image.name)?
+                .is_some()
+            {
+                return Err(ExfatError::NameExists(image.name.clone()).into());
+            }
         }
     }
+    // The entries that move, each file's two and those of its name, may
+    // need the folder to grow. Room for that is counted in full, as if
+    // the folder had none left.
+    let entry_bytes: u64 = loose
+        .iter()
+        .map(|image| 32 * (2 + image.name.encode_utf16().count().div_ceil(15)) as u64)
+        .sum();
+    let growth = volume.allocated_bytes(entry_bytes);
+    let setup = found.free_bytes - found.room_bytes;
+    if setup.saturating_add(growth) > found.free_bytes {
+        return Err(ExfatError::NoSpace {
+            needed: setup.saturating_add(growth),
+            free: found.free_bytes,
+        }
+        .into());
+    }
+    if folder
+        .map_or(0, |folder| folder.size)
+        .saturating_add(growth)
+        > MAX_FOLDER_BYTES
+    {
+        return Err(ExfatError::DirectoryFull.into());
+    }
+
+    let pending = prepare(device, &mut volume, now)?;
     for image in &loose {
         volume.move_into(device, &image.name, IMAGES_FOLDER)?;
     }
@@ -318,6 +381,14 @@ fn describe(device: &mut dyn BlockDevice, volume: &Volume) -> Result<Library, Li
         Err(other) => return Err(other),
     };
     let menu_limited = config.is_none() && config_problem.is_none();
+    // The examination every change starts with, made here so that the
+    // user hears of damage when the drive is looked at, not when a copy
+    // is refused.
+    let damage = match examine(device, volume) {
+        Ok(()) => None,
+        Err(ExfatError::Device(error)) => return Err(error.into()),
+        Err(problem) => Some(problem.to_string()),
+    };
 
     let cluster = volume.cluster_bytes();
     let free_bytes = volume.free_bytes();
@@ -348,15 +419,22 @@ fn describe(device: &mut dyn BlockDevice, volume: &Volume) -> Result<Library, Li
     ]
     .into_iter()
     .fold(0u64, u64::saturating_add);
-    let missing_folders = [IMAGES_FOLDER, CONFIG_FOLDER]
+    // A folder still to be made takes a cluster, and making it may take
+    // one more, for the top folder to grow.
+    let missing_folders = match [IMAGES_FOLDER, CONFIG_FOLDER]
         .into_iter()
         .filter(|name| folder(name).is_none())
-        .count() as u64;
+        .count() as u64
+    {
+        0 => 0,
+        missing => missing + 1,
+    };
     Ok(Library {
         images,
         loose,
         menu_limited,
         config_problem,
+        damage,
         images_bytes,
         other_bytes: total_bytes
             .saturating_sub(free_bytes)
@@ -368,6 +446,23 @@ fn describe(device: &mut dyn BlockDevice, volume: &Volume) -> Result<Library, Li
             .saturating_sub(config_reserve(volume, config.as_deref())),
         total_bytes,
     })
+}
+
+/// Checks, reading only, that nothing about the file system stands in the
+/// way of changing the drive: the whole volume is consistent, and the
+/// folders that are written to, the top folder, the images folder and
+/// Ventoy's settings folder, are fit for it.
+fn examine(device: &mut dyn BlockDevice, volume: &Volume) -> Result<(), ExfatError> {
+    volume.check_changeable(device, None)?;
+    for folder in [IMAGES_FOLDER, CONFIG_FOLDER] {
+        if volume
+            .find(device, None, folder)?
+            .is_some_and(|found| found.is_directory)
+        {
+            volume.check_changeable(device, Some(folder))?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether Ventoy's boot menu would list a file of this name.

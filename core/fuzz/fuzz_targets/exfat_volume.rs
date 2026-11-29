@@ -6,7 +6,8 @@ use std::sync::{Arc, OnceLock};
 
 use bootpilot_disk::exfat::Volume;
 use bootpilot_fuzz::{
-    add_file, damage, folder, name, plain_base, repair_checksums, size, Drive, Input, Map, DATA,
+    add_file, damage, folder, name, plain_base, repair_checksums, size, Drive, Input, Map, Watch,
+    DATA,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -48,7 +49,9 @@ fuzz_target!(|data: &[u8]| {
                 size(&mut input),
             ),
             2 => {
-                let _ = volume.delete(&mut drive, None, &name(&mut input));
+                let watch = Watch::begin(&mut drive);
+                let deleted = volume.delete(&mut drive, None, &name(&mut input));
+                watch.end(&mut drive, deleted.is_ok(), &[""], 1);
             }
             3 => {
                 let _ = volume.label(&mut drive);
@@ -83,10 +86,19 @@ fuzz_target!(|data: &[u8]| {
             }
             8 => {
                 let within = folder(&mut input);
-                let _ = volume.delete(&mut drive, within.as_deref(), &name(&mut input));
+                let watch = Watch::begin(&mut drive);
+                let deleted = volume.delete(&mut drive, within.as_deref(), &name(&mut input));
+                watch.end(
+                    &mut drive,
+                    deleted.is_ok(),
+                    &[within.as_deref().unwrap_or("")],
+                    1,
+                );
             }
             9 => {
-                let _ = volume.create_folder(&mut drive, &name(&mut input), 1_795_861_231);
+                let watch = Watch::begin(&mut drive);
+                let made = volume.create_folder(&mut drive, &name(&mut input), 1_795_861_231);
+                watch.end(&mut drive, made.is_ok(), &[""], 1);
             }
             10 => {
                 let within = folder(&mut input);
@@ -102,10 +114,16 @@ fuzz_target!(|data: &[u8]| {
                 let file = name(&mut input);
                 let len = usize::from(input.byte()) * 64;
                 let data = vec![0x6A; len];
-                if volume
-                    .write_file(&mut drive, within.as_deref(), &file, &data, 1_795_861_231)
-                    .is_ok()
-                {
+                let watch = Watch::begin(&mut drive);
+                let written =
+                    volume.write_file(&mut drive, within.as_deref(), &file, &data, 1_795_861_231);
+                watch.end(
+                    &mut drive,
+                    written.is_ok(),
+                    &[within.as_deref().unwrap_or("")],
+                    1,
+                );
+                if written.is_ok() {
                     // What was just written is what is read.
                     let read = volume.read_file(&mut drive, within.as_deref(), &file, 1 << 20);
                     assert_eq!(read, Ok(data), "{within:?} {file:?}");
@@ -114,7 +132,9 @@ fuzz_target!(|data: &[u8]| {
             _ => {
                 let file = name(&mut input);
                 if let Some(target) = folder(&mut input) {
-                    let _ = volume.move_into(&mut drive, &file, &target);
+                    let watch = Watch::begin(&mut drive);
+                    let moved = volume.move_into(&mut drive, &file, &target);
+                    watch.end(&mut drive, moved.is_ok(), &["", &target], 1);
                 }
             }
         }
