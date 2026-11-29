@@ -14,8 +14,10 @@ import '../widgets/plan_sentence_view.dart';
 import '../widgets/screen_label.dart';
 import '../widgets/sentence_token.dart';
 import '../widgets/usb_stick.dart';
+import 'advisor_screen.dart';
 import 'catalog_screen.dart';
 import 'plan_sheets.dart';
+import 'wizard_screen.dart';
 
 /// The start screen: the plan as a sentence, the drive as an object, and
 /// one action to go on.
@@ -28,9 +30,10 @@ class HomeScreen extends StatelessWidget {
     final devices = scope.devices;
     final flash = scope.flash;
     final downloads = scope.downloads;
+    final plan = scope.plan;
 
     return ListenableBuilder(
-      listenable: Listenable.merge([devices, flash, downloads]),
+      listenable: Listenable.merge([devices, flash, downloads, plan]),
       builder: (context, _) {
         final interrupted = flash.interrupted;
         final report = devices.report;
@@ -45,17 +48,23 @@ class HomeScreen extends StatelessWidget {
         // Setting a drive up as a multiboot drive needs the Ventoy file.
         final needsVentoy =
             mode == PlanMode.multiboot && target != null && library == null;
-        // A catalog image may be limited to one way of writing it.
-        final image = flash.image;
-        final modeRefused =
-            image != null &&
-            interrupted == null &&
-            !(mode == PlanMode.raw ? image.allowsRaw : image.allowsMultiboot);
+        // The image is a file of the user's own, or a catalog entry,
+        // which can only be written once it has been downloaded.
+        final wanted = flash.catalogId == null
+            ? null
+            : downloads.items
+                  ?.where((item) => item.id == flash.catalogId)
+                  .firstOrNull;
+        final imageUri = flash.image?.uri ?? wanted?.downloaded?.uri;
+        // What the core makes of the plan; nothing of it applies while an
+        // interrupted flash waits to be resumed.
+        final preview = interrupted == null ? plan.preview : null;
+        final problem = interrupted == null ? plan.problem : null;
         final ventoyOnPhone = downloads.ventoy;
         final ready =
-            flash.image != null &&
+            imageUri != null &&
             target != null &&
-            !modeRefused &&
+            (interrupted != null || preview != null) &&
             !flash.starting &&
             !devices.checking &&
             (!needsVentoy ||
@@ -63,11 +72,22 @@ class HomeScreen extends StatelessWidget {
                 ventoyOnPhone != null);
 
         // The remembered parts of an interrupted flash stand in, outlined,
-        // until the user has chosen the image and drive again.
-        final (imageName, imageState) = switch ((flash.image, interrupted)) {
-          (final image?, _) => (image.name, TokenState.accepted),
-          (null, final job?) => (job.imageName, TokenState.tentative),
-          (null, null) => (null, TokenState.empty),
+        // until the user has chosen the image and drive again. So does a
+        // catalog image that is not on the phone yet.
+        final (imageName, imageState) = switch ((
+          flash.image,
+          flash.catalogId,
+          interrupted,
+        )) {
+          (final image?, _, _) => (image.name, TokenState.accepted),
+          (null, final id?, _) => (
+            wanted == null ? id : '${wanted.name} ${wanted.version}',
+            wanted?.downloaded == null
+                ? TokenState.tentative
+                : TokenState.accepted,
+          ),
+          (null, null, final job?) => (job.imageName, TokenState.tentative),
+          (null, null, null) => (null, TokenState.empty),
         };
         final (driveName, driveState) = switch ((
           selected,
@@ -99,8 +119,22 @@ class HomeScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const ScreenLabel('BootPilot'),
-                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      const Expanded(child: ScreenLabel('BootPilot')),
+                      IconButton(
+                        tooltip: 'Laptop boot keys',
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                            builder: (_) => const AdvisorScreen(),
+                          ),
+                        ),
+                        icon: const Icon(Icons.laptop),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
                   PlanSentenceView(
                     sentence: PlanSentence(
                       imageName: imageName,
@@ -114,6 +148,58 @@ class HomeScreen extends StatelessWidget {
                     onDriveTap: () => showDriveSheet(context),
                     onModeTap: () => showModeSheet(context),
                   ),
+                  if (imageName == null) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                            builder: (_) => const WizardScreen(),
+                          ),
+                        ),
+                        icon: const Icon(Icons.help_outline),
+                        label: const Text('Help me choose'),
+                      ),
+                    ),
+                  ],
+                  // What the plan does, in the core's words.
+                  if (preview != null) ...[
+                    const SizedBox(height: 16),
+                    Text(
+                      preview.summary,
+                      key: const ValueKey('plan-summary'),
+                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    for (final warning in preview.warnings) ...[
+                      const SizedBox(height: 12),
+                      Notice(
+                        tone: NoticeTone.warning,
+                        icon: Icons.warning_amber,
+                        body: warning,
+                      ),
+                    ],
+                  ],
+                  if (problem != null) ...[
+                    const SizedBox(height: 16),
+                    Notice(
+                      tone: NoticeTone.warning,
+                      icon: Icons.warning_amber,
+                      title: problem.detail,
+                      body: problem.hint,
+                    ),
+                  ],
+                  if (wanted != null &&
+                      wanted.downloaded == null &&
+                      interrupted == null &&
+                      !(downloads.busy &&
+                          downloads.activeEntryId == wanted.id)) ...[
+                    const SizedBox(height: 16),
+                    _ImageNeeded(item: wanted, downloads: downloads),
+                  ],
                   if (needsVentoy) ...[
                     const SizedBox(height: 16),
                     _VentoyNeeded(
@@ -122,22 +208,6 @@ class HomeScreen extends StatelessWidget {
                       holdsImages:
                           report?.multibootUnsupported != null ||
                           report?.libraryProblem != null,
-                    ),
-                  ],
-                  if (modeRefused) ...[
-                    const SizedBox(height: 16),
-                    Notice(
-                      tone: NoticeTone.warning,
-                      icon: Icons.warning_amber,
-                      title: mode == PlanMode.raw
-                          ? '${image.name} cannot be written as a single '
-                                'bootable drive'
-                          : '${image.name} cannot be copied onto a '
-                                'multiboot drive',
-                      body: mode == PlanMode.raw
-                          ? 'Change the kind of drive to a multiboot drive.'
-                          : 'Change the kind of drive to a single bootable '
-                                'drive.',
                     ),
                   ],
                   // A download in progress, or one that failed, is shown
@@ -206,25 +276,12 @@ class HomeScreen extends StatelessWidget {
                   ),
                 FilledButton.icon(
                   onPressed: ready
-                      ? () {
-                          // The downloaded Ventoy release is used unless
-                          // the user chose a file of their own.
-                          if (needsVentoy &&
-                              flash.ventoyArchive == null &&
-                              ventoyOnPhone != null) {
-                            flash.useVentoyArchive(
-                              PickedImage(
-                                uri: ventoyOnPhone.uri,
-                                name: ventoyOnPhone.name,
-                                sizeBytes: ventoyOnPhone.bytes,
-                              ),
-                            );
-                          }
-                          flash.start(
-                            target.deviceId,
-                            driveIsMultiboot: library != null,
-                          );
-                        }
+                      ? () => flash.start(
+                          target.deviceId,
+                          resumeUri: imageUri,
+                          withVentoyFile: needsVentoy,
+                          nextSteps: preview?.nextSteps ?? const [],
+                        )
                       : null,
                   icon: flash.starting
                       ? const SizedBox.square(
@@ -239,7 +296,8 @@ class HomeScreen extends StatelessWidget {
                   label: Text(
                     interrupted != null
                         ? 'Resume'
-                        : mode == PlanMode.multiboot && library != null
+                        // The core says whether the plan erases the drive.
+                        : preview?.erasesDrive == false
                         ? 'Add to drive'
                         : 'Continue',
                   ),
@@ -463,6 +521,67 @@ class _StickBody extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: lines,
+      ),
+    );
+  }
+}
+
+/// Shown when the image of the plan is a catalog entry that is not on the
+/// phone yet: says so and offers to download it.
+class _ImageNeeded extends StatelessWidget {
+  const _ImageNeeded({required this.item, required this.downloads});
+
+  final CatalogItem item;
+  final DownloadController downloads;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final title = '${item.name} ${item.version}';
+    final size = item.sizeBytes;
+    final partial = item.partialBytes;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '$title is not on this phone yet',
+            style: theme.textTheme.titleSmall,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            item.capturePage == null
+                ? 'It is downloaded from its publisher and checked against '
+                      'the SHA-256 the publisher lists.'
+                : 'Microsoft hands out the download on its own page. Choose '
+                      'the edition and language there; the file is checked '
+                      'against the SHA-256 values Microsoft lists.',
+            style: theme.textTheme.bodyMedium,
+          ),
+          const SizedBox(height: 8),
+          Text(switch ((partial, size)) {
+            (final partial?, final size?) =>
+              '${formatBytes(partial)} of ${formatBytes(size)} on this phone',
+            (_, final size?) => formatBytes(size),
+            _ => 'size depends on the language',
+          }, style: factStyle(context)),
+          const SizedBox(height: 12),
+          // No icon: the label wraps at large text sizes.
+          FilledButton.tonal(
+            onPressed: downloads.busy ? null : () => downloads.download(item),
+            child: Text(switch ((item.capturePage, partial)) {
+              (_?, _) => 'Get $title from Microsoft',
+              (_, _?) => 'Continue downloading $title',
+              _ => 'Download $title',
+            }),
+          ),
+        ],
       ),
     );
   }

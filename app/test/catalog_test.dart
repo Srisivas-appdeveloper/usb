@@ -145,8 +145,8 @@ void main() {
     // Back on the plan, with the download as its image.
     expect(find.bySemanticsLabel('Catalog'), findsNothing);
     expect(
-      find.textContaining('ubuntu-26.04.1-desktop-amd64.iso'),
-      findsWidgets,
+      find.bySemanticsLabel('Image: Ubuntu Desktop 26.04.1 LTS'),
+      findsOneWidget,
     );
     await chooseDrive(tester);
     await tester.tap(
@@ -156,13 +156,14 @@ void main() {
       ),
     );
     await settle(tester);
+    // The core opens a catalog image itself: no file is handed over.
     expect(
-      platform.calls,
-      contains('openImage file:///downloads/ubuntu-26.04.1-desktop-amd64.iso'),
+      platform.calls.where((call) => call.startsWith('openImage')),
+      isEmpty,
     );
     expect(
       core.calls.last,
-      'startRawFlash 41 42 ubuntu-26.04.1-desktop-amd64.iso',
+      'startPlan ubuntu-desktop raw usb=41 file=- ventoyFile=false',
     );
   });
 
@@ -348,10 +349,7 @@ void main() {
     await chooseDrive(tester);
 
     expect(
-      find.text(
-        'Win11_26H2_English_x64.iso cannot be written as a single '
-        'bootable drive',
-      ),
+      find.text('Windows 11 26H2 cannot be written as a single bootable drive'),
       findsOneWidget,
     );
     expect(primaryButton(tester).onPressed, isNull);
@@ -405,11 +403,12 @@ void main() {
       ),
     );
     await settle(tester);
-    expect(core.calls.last, 'startMultiboot 41 42 ubuntu.iso setup');
+    // The downloaded release is opened by the core, not handed over.
     expect(
-      platform.calls,
-      contains('openImage file:///downloads/ventoy-1.1.18-linux.tar.gz'),
+      core.calls.last,
+      'startPlan own_file multiboot usb=41 file=ubuntu.iso ventoyFile=false',
     );
+    expect(platform.calls.where((call) => call.contains('ventoy')), isEmpty);
   });
 
   testWidgets('a download that kept running is shown again after a restart', (

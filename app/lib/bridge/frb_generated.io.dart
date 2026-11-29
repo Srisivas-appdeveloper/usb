@@ -42,6 +42,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ApiError dco_decode_box_autoadd_api_error(dynamic raw);
 
   @protected
+  bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
   ConfirmPrompt dco_decode_box_autoadd_confirm_prompt(dynamic raw);
 
   @protected
@@ -64,6 +67,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Library dco_decode_box_autoadd_library(dynamic raw);
+
+  @protected
+  PlanContext dco_decode_box_autoadd_plan_context(dynamic raw);
+
+  @protected
+  PlanDrive dco_decode_box_autoadd_plan_drive(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
   CatalogItem dco_decode_catalog_item(dynamic raw);
@@ -105,6 +117,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   JobEvent dco_decode_job_event(dynamic raw);
 
   @protected
+  LaptopHit dco_decode_laptop_hit(dynamic raw);
+
+  @protected
   Library dco_decode_library(dynamic raw);
 
   @protected
@@ -117,16 +132,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CatalogItem> dco_decode_list_catalog_item(dynamic raw);
 
   @protected
+  List<LaptopHit> dco_decode_list_laptop_hit(dynamic raw);
+
+  @protected
   List<LibraryItem> dco_decode_list_library_item(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<WizardLayout> dco_decode_list_wizard_layout(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
   ApiError? dco_decode_opt_box_autoadd_api_error(dynamic raw);
+
+  @protected
+  bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
 
   @protected
   ConfirmPrompt? dco_decode_opt_box_autoadd_confirm_prompt(dynamic raw);
@@ -153,6 +177,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Library? dco_decode_opt_box_autoadd_library(dynamic raw);
 
   @protected
+  PlanDrive? dco_decode_opt_box_autoadd_plan_drive(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  PlanContext dco_decode_plan_context(dynamic raw);
+
+  @protected
+  PlanDrive dco_decode_plan_drive(dynamic raw);
+
+  @protected
+  PlanMode dco_decode_plan_mode(dynamic raw);
+
+  @protected
+  PlanPreview dco_decode_plan_preview(dynamic raw);
+
+  @protected
   int dco_decode_u_32(dynamic raw);
 
   @protected
@@ -163,6 +205,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VentoyRelease dco_decode_ventoy_release(dynamic raw);
+
+  @protected
+  WizardGoal dco_decode_wizard_goal(dynamic raw);
+
+  @protected
+  WizardLayout dco_decode_wizard_layout(dynamic raw);
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
@@ -188,6 +236,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ApiError sse_decode_box_autoadd_api_error(SseDeserializer deserializer);
+
+  @protected
+  bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
   ConfirmPrompt sse_decode_box_autoadd_confirm_prompt(
@@ -220,6 +271,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Library sse_decode_box_autoadd_library(SseDeserializer deserializer);
+
+  @protected
+  PlanContext sse_decode_box_autoadd_plan_context(SseDeserializer deserializer);
+
+  @protected
+  PlanDrive sse_decode_box_autoadd_plan_drive(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
   CatalogItem sse_decode_catalog_item(SseDeserializer deserializer);
@@ -261,6 +321,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   JobEvent sse_decode_job_event(SseDeserializer deserializer);
 
   @protected
+  LaptopHit sse_decode_laptop_hit(SseDeserializer deserializer);
+
+  @protected
   Library sse_decode_library(SseDeserializer deserializer);
 
   @protected
@@ -273,16 +336,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CatalogItem> sse_decode_list_catalog_item(SseDeserializer deserializer);
 
   @protected
+  List<LaptopHit> sse_decode_list_laptop_hit(SseDeserializer deserializer);
+
+  @protected
   List<LibraryItem> sse_decode_list_library_item(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<WizardLayout> sse_decode_list_wizard_layout(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
   ApiError? sse_decode_opt_box_autoadd_api_error(SseDeserializer deserializer);
+
+  @protected
+  bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
   ConfirmPrompt? sse_decode_opt_box_autoadd_confirm_prompt(
@@ -317,6 +391,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Library? sse_decode_opt_box_autoadd_library(SseDeserializer deserializer);
 
   @protected
+  PlanDrive? sse_decode_opt_box_autoadd_plan_drive(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  PlanContext sse_decode_plan_context(SseDeserializer deserializer);
+
+  @protected
+  PlanDrive sse_decode_plan_drive(SseDeserializer deserializer);
+
+  @protected
+  PlanMode sse_decode_plan_mode(SseDeserializer deserializer);
+
+  @protected
+  PlanPreview sse_decode_plan_preview(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_u_32(SseDeserializer deserializer);
 
   @protected
@@ -327,6 +421,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VentoyRelease sse_decode_ventoy_release(SseDeserializer deserializer);
+
+  @protected
+  WizardGoal sse_decode_wizard_goal(SseDeserializer deserializer);
+
+  @protected
+  WizardLayout sse_decode_wizard_layout(SseDeserializer deserializer);
 
   @protected
   void sse_encode_AnyhowException(
@@ -360,6 +460,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     ApiError self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_confirm_prompt(
@@ -402,6 +505,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_library(Library self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_plan_context(
+    PlanContext self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_plan_drive(
+    PlanDrive self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_catalog_item(CatalogItem self, SseSerializer serializer);
@@ -449,6 +567,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_job_event(JobEvent self, SseSerializer serializer);
 
   @protected
+  void sse_encode_laptop_hit(LaptopHit self, SseSerializer serializer);
+
+  @protected
   void sse_encode_library(Library self, SseSerializer serializer);
 
   @protected
@@ -460,6 +581,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_catalog_item(
     List<CatalogItem> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_laptop_hit(
+    List<LaptopHit> self,
     SseSerializer serializer,
   );
 
@@ -476,6 +603,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_wizard_layout(
+    List<WizardLayout> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
@@ -483,6 +616,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     ApiError? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_confirm_prompt(
@@ -530,6 +666,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_plan_drive(
+    PlanDrive? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_plan_context(PlanContext self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_plan_drive(PlanDrive self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_plan_mode(PlanMode self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_plan_preview(PlanPreview self, SseSerializer serializer);
+
+  @protected
   void sse_encode_u_32(int self, SseSerializer serializer);
 
   @protected
@@ -540,6 +697,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_ventoy_release(VentoyRelease self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_wizard_goal(WizardGoal self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_wizard_layout(WizardLayout self, SseSerializer serializer);
 }
 
 // Section: wire_class

@@ -6,6 +6,7 @@ import '../state/app_scope.dart';
 import '../theme.dart';
 import '../widgets/notice.dart';
 import 'catalog_screen.dart';
+import 'wizard_screen.dart';
 
 /// Opens the sheet for the image part of the plan.
 Future<void> showImageSheet(BuildContext context) =>
@@ -100,6 +101,18 @@ class _ImageSheet extends StatelessWidget {
           },
           icon: const Icon(Icons.folder_open),
           label: Text(image == null ? 'Choose a file' : 'Choose another file'),
+        ),
+        const SizedBox(height: 8),
+        TextButton.icon(
+          onPressed: () {
+            final navigator = Navigator.of(context);
+            navigator.pop();
+            navigator.push(
+              MaterialPageRoute<void>(builder: (_) => const WizardScreen()),
+            );
+          },
+          icon: const Icon(Icons.help_outline),
+          label: const Text('Help me choose'),
         ),
       ],
     );

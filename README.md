@@ -8,7 +8,7 @@ The specification is in [docs/spec.pdf](docs/spec.pdf).
 
 ## Status
 
-Milestones M1 to M4 of the spec are implemented:
+Milestones M1 to M5 of the spec are implemented:
 
 - **M1** — list USB mass-storage drives, ask for access, and have the Rust
   core identify the drive over SCSI (vendor, product, exact capacity, sector
@@ -29,6 +29,15 @@ Milestones M1 to M4 of the spec are implemented:
   from Microsoft's own download page: the app shows the page, takes the
   link it hands out, and accepts the file only if its hash is one Microsoft
   lists for the current release.
+- **M5** — plans, the wizard and the laptop advisor. What the app is asked
+  to do is a `plan.json` of two enum fields, an image and a kind of drive
+  (`data/schema/plan.schema.json`). The core validates every plan against
+  the catalog and the drive before a job starts, and writes the summary,
+  warnings and next steps shown about it. Three questions lead to such a
+  plan for people who do not know what to pick. The laptop advisor searches
+  a bundled list of boot-menu keys (`data/laptops.json`) in which every
+  entry is taken from its maker's own pages, quoted in
+  `data/laptops.sources.md`.
 
 What is tested, and how:
 
@@ -45,6 +54,9 @@ What is tested, and how:
   files and refuses requests: the downloader.
 - In CI, in the Android VM over its real network: the app downloads a
   catalog image and flashes it, and downloads Ventoy to set a drive up.
+- On a desktop: the plan validator (what is and is not a plan, the catalog's
+  rules, sizes against drives, every text it writes), the wizard's rules,
+  and the advisor's search.
 - Weekly, `tools/check_catalog.py` asks the publishers' servers whether the
   catalog still matches.
 
@@ -52,8 +64,8 @@ What is tested, and how:
 real computer's firmware. The Windows 11 link capture has not been run
 against Microsoft's page at all: it needs a phone.**
 
-Not built yet: wizard and laptop advisor (M5), on-device planner (M6),
-release hardening (M7). The catalog is the one bundled with the app; it is
+Not built yet: on-device planner (M6), release hardening (M7). There is no
+release yet. The catalog is the one bundled with the app; it is
 not refreshed over the network. Multiboot drives are made
 in MBR style only. A Ventoy drive made elsewhere in GPT style is recognised
 and reported as not supported yet: its images cannot be listed, added to or
@@ -69,6 +81,9 @@ deleted, and it is only erased through the confirm-wipe screen.
 | `core/crates/download` | Resumable HTTP downloads in parallel ranges, SHA-256 verification, the downloads folder |
 | `core/crates/catalog` | The bundled catalog and its rules, including which captured links are accepted |
 | `data/catalog.json` | The catalog: names, addresses, sizes and SHA-256 values |
+| `core/crates/plan` | The `plan.json` contract and validator, the wizard's rules, the laptop advisor's search |
+| `data/schema/plan.schema.json` | The contract as a JSON Schema, generated from the catalog and checked by a test |
+| `data/laptops.json`, `data/laptops.sources.md` | The laptop advisor's list, and the makers' pages each entry is quoted from |
 | `core/crates/jobs` | Job state machines: confirm gate, raw write and resume, multiboot setup and copy, read-back verify |
 | `core/crates/api` | flutter_rust_bridge surface, the only crate that knows about the bridge |
 | `app/lib` | Flutter UI; `app/lib/bridge` is generated |
@@ -89,6 +104,10 @@ deleted, and it is only erased through the confirm-wipe screen.
   anything else is deleted. Downloads use https only.
 - A link captured from Microsoft's page is used only if it is an https
   address of an `.iso` file on Microsoft's download servers.
+- A job starts only from a plan the core has validated: the image must be a
+  catalog entry or a file chosen on the phone, written in a way the catalog
+  allows, and it must fit the drive. A plan cannot name a drive; one that
+  tries is refused. The drive is only ever chosen by the user.
 - Failures are typed, with a recovery hint. Nothing falls back silently.
 
 ## Building
@@ -117,6 +136,10 @@ arm64-v8a only and lands in `app/build/app/outputs/flutter-apk/`.
 Release builds are signed with the key described in `app/android/key.properties`
 (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) when that file
 exists, and with the debug key otherwise.
+
+After changing the entries of `data/catalog.json`, write the plan schema again
+with `BOOTPILOT_WRITE_SCHEMA=1 cargo test -p bootpilot_plan`; a test fails
+while the two disagree.
 
 After changing `core/crates/api/src/api.rs`, regenerate the bindings with
 `tools/generate_bridge.sh`.

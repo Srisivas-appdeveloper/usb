@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../core/core_api.dart';
 import '../format.dart';
-import '../platform/platform_bridge.dart';
 import '../state/app_scope.dart';
 import '../state/download_controller.dart';
 import '../theme.dart';
@@ -22,17 +21,8 @@ class CatalogScreen extends StatelessWidget {
 
   /// Makes a downloaded image the image of the plan and goes back.
   static void _use(BuildContext context, CatalogItem item) {
-    final file = item.downloaded!;
     final scope = AppScope.of(context);
-    scope.flash.useImage(
-      PickedImage(
-        uri: file.uri,
-        name: file.name,
-        sizeBytes: file.bytes,
-        allowsRaw: item.allowsRaw,
-        allowsMultiboot: item.allowsMultiboot,
-      ),
-    );
+    scope.flash.useCatalog(item.id);
     scope.downloads.dismiss();
     Navigator.pop(context);
   }

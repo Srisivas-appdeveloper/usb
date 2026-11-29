@@ -8,6 +8,8 @@ use bootpilot_download as download;
 use bootpilot_jobs as jobs;
 use bootpilot_jobs::flash::ImageSource;
 use bootpilot_jobs::multiboot::{self, LibraryState, VentoySource};
+use bootpilot_plan::advisor::Advisor;
+use bootpilot_plan::{self as plan, wizard};
 use bootpilot_usbio::guard::{self, Eligibility};
 use bootpilot_usbio::{BlockDevice, DeviceError};
 use bootpilot_ventoy::PINNED_RELEASE;
@@ -17,6 +19,7 @@ use crate::frb_generated::StreamSink;
 
 static MANAGER: OnceLock<jobs::JobManager> = OnceLock::new();
 static DOWNLOADS: OnceLock<Downloads> = OnceLock::new();
+static ADVISOR: OnceLock<Advisor> = OnceLock::new();
 
 /// What the Ventoy archive is recorded as in the downloads folder.
 const VENTOY_ORIGIN: &str = "ventoy";
@@ -70,6 +73,12 @@ impl From<catalog::CatalogError> for ApiError {
             _ => ("CATALOG_INVALID", "Update or reinstall BootPilot."),
         };
         ApiError::new(code, error.to_string(), false, hint)
+    }
+}
+
+impl From<plan::PlanError> for ApiError {
+    fn from(error: plan::PlanError) -> Self {
+        ApiError::new(error.code.as_str(), error.detail, false, &error.hint)
     }
 }
 
@@ -331,18 +340,18 @@ fn open_usb(_fd: i32) -> Result<Box<dyn BlockDevice>, ApiError> {
     )))
 }
 
-/// Takes ownership of an image descriptor detached by the platform.
-fn open_image(fd: i32) -> Result<Box<dyn ImageSource>, ApiError> {
+/// Takes ownership of a file descriptor detached by the platform.
+fn take_file(fd: i32) -> Result<File, ApiError> {
     if fd < 0 {
         return Err(jobs::JobError::new(
             jobs::ErrorCode::ImageReadFailed,
-            format!("invalid image descriptor {fd}"),
+            format!("invalid file descriptor {fd}"),
         )
         .into());
     }
     // SAFETY: the platform detached this descriptor and handed it over; from
     // here on this `File` is its only owner.
-    Ok(Box::new(unsafe { File::from_raw_fd(fd) }))
+    Ok(unsafe { File::from_raw_fd(fd) })
 }
 
 /// Sets the directory holding the resumable job record. Call once at start.
@@ -354,6 +363,17 @@ pub fn init_core(state_dir: String, downloads_dir: String) -> Result<(), ApiErro
             .prepare()
             .map_err(|error| ApiError::storage("creating the downloads folder", &error))?;
         let catalog = Catalog::bundled()?;
+        if ADVISOR.get().is_none() {
+            let advisor = Advisor::bundled().map_err(|problem| {
+                ApiError::new(
+                    "ADVISOR_INVALID",
+                    format!("the laptop list cannot be read: {problem}"),
+                    false,
+                    "Update or reinstall BootPilot.",
+                )
+            })?;
+            ADVISOR.get_or_init(|| advisor);
+        }
         DOWNLOADS.get_or_init(|| Downloads {
             manager: download::Manager::new(download::Options::default()),
             store,
@@ -403,38 +423,142 @@ pub fn probe_usb(usb_fd: i32) -> Result<DeviceReport, ApiError> {
     })
 }
 
-/// Starts a raw flash and returns its job id. The job stops in
-/// `AwaitingConfirm` until `confirm_wipe` succeeds; nothing is written
-/// before that. `image_fd` is consumed, `usb_fd` stays with the platform.
-pub fn start_raw_flash(usb_fd: i32, image_fd: i32, image_name: String) -> Result<String, ApiError> {
-    let image = open_image(image_fd)?;
-    let device = open_usb(usb_fd)?;
-    Ok(manager()?.start(device, image, image_name)?)
-}
-
-/// Starts a multiboot job and returns its job id.
+/// Carries out a plan on the drive behind `usb_fd` and returns the job's
+/// id.
 ///
-/// With `ventoy_archive_fd`, the drive is erased, set up as a Ventoy drive
-/// from that archive and the image copied onto it; the job stops in
-/// `AwaitingConfirm` first, exactly like a raw flash. Without it, the image
-/// is added to a drive that already is a Ventoy drive, which erases
-/// nothing. `image_fd` and `ventoy_archive_fd` are consumed.
-pub fn start_multiboot(
+/// The plan is checked here again, against the catalog and against what
+/// the core itself reads from the drive and the image file; nothing the UI
+/// believes about either is taken on trust. A catalog image is opened from
+/// the downloads folder by the core. A plan for a file of the user's own
+/// needs `own_file_fd` and `own_file_name`.
+///
+/// A single bootable drive, and a multiboot drive that has to be set up
+/// first, stop in `AwaitingConfirm` until `confirm_wipe` succeeds; nothing
+/// is written before that. Setting up uses `ventoy_archive_fd` if given,
+/// otherwise the downloaded Ventoy release. An image added to a drive that
+/// already is a multiboot drive erases nothing.
+///
+/// `own_file_fd` and `ventoy_archive_fd` are consumed; `usb_fd` stays with
+/// the platform.
+pub fn start_plan(
+    plan_json: String,
     usb_fd: i32,
-    image_fd: i32,
-    image_name: String,
+    own_file_fd: Option<i32>,
+    own_file_name: Option<String>,
     ventoy_archive_fd: Option<i32>,
 ) -> Result<String, ApiError> {
-    let image = open_image(image_fd)?;
-    let setup = match ventoy_archive_fd {
-        Some(fd) => Some(VentoySource {
-            archive: open_image(fd)?,
-            release: PINNED_RELEASE,
-        }),
-        None => None,
+    // Taken first, so that they are closed whatever happens next.
+    let own_file = own_file_fd.map(take_file).transpose()?;
+    let ventoy_archive = ventoy_archive_fd.map(take_file).transpose()?;
+    let downloads = downloads()?;
+    let parsed = plan::plan::parse(&plan_json, &downloads.catalog)?;
+
+    let (image, image_name) = match (&parsed.image, own_file, own_file_name) {
+        (plan::Image::OwnFile, Some(file), Some(name)) => (file, name),
+        (plan::Image::OwnFile, _, _) => {
+            return Err(ApiError::new(
+                "IMAGE_MISSING",
+                "the plan is for a file of your own, but none was chosen",
+                false,
+                "Choose the image file again.",
+            ))
+        }
+        (plan::Image::Catalog(id), _, _) => {
+            let stored = downloads
+                .store
+                .list()
+                .into_iter()
+                .find(|stored| &stored.origin == id)
+                .ok_or_else(|| {
+                    ApiError::new(
+                        "IMAGE_NOT_DOWNLOADED",
+                        format!("{id} is not on this phone"),
+                        false,
+                        "Download the image first.",
+                    )
+                })?;
+            let file = File::open(&stored.path)
+                .map_err(|error| ApiError::storage("opening the downloaded image", &error))?;
+            (file, stored.file_name)
+        }
     };
-    let device = open_usb(usb_fd)?;
-    Ok(manager()?.start_multiboot(device, image, image_name, setup)?)
+    let image_bytes = image
+        .metadata()
+        .map_err(|error| ApiError::storage("reading the size of the image", &error))?
+        .len();
+
+    let mut device = open_usb(usb_fd)?;
+    let facts = device.facts().clone();
+    if let Eligibility::Blocked(reason) = guard::evaluate(&facts) {
+        return Err(
+            jobs::JobError::new(jobs::ErrorCode::UnsupportedDevice, reason.message()).into(),
+        );
+    }
+    let library = multiboot::read_library(device.as_mut())?;
+    let context = plan::Context {
+        image: Some(plan::ImageFacts {
+            name: image_name.clone(),
+            bytes: Some(image_bytes),
+        }),
+        drive: Some(plan::DriveFacts {
+            name: format!(
+                "{} {} {}",
+                facts.vendor,
+                facts.product,
+                guard::format_capacity(facts.capacity_bytes())
+            ),
+            capacity_bytes: facts.capacity_bytes(),
+            layout: match &library {
+                LibraryState::NotVentoy => plan::DriveLayout::Plain,
+                LibraryState::Ready(library) => plan::DriveLayout::Multiboot {
+                    images: library.images.len(),
+                    free_bytes: library.free_bytes,
+                },
+                LibraryState::Unsupported(_) | LibraryState::Unreadable(_) => {
+                    plan::DriveLayout::MultibootUnmanaged
+                }
+            },
+        }),
+    };
+    plan::validate(&plan_json, &downloads.catalog, &context)?;
+
+    let image: Box<dyn ImageSource> = Box::new(image);
+    let manager = manager()?;
+    Ok(match (parsed.mode, library) {
+        (plan::Mode::Raw, _) => manager.start(device, image, image_name)?,
+        (plan::Mode::Multiboot, LibraryState::Ready(_)) => {
+            manager.start_multiboot(device, image, image_name, None)?
+        }
+        (plan::Mode::Multiboot, _) => {
+            let archive = match ventoy_archive {
+                Some(file) => file,
+                None => {
+                    let stored =
+                        downloads
+                            .stored_path(PINNED_RELEASE.file_name)
+                            .ok_or_else(|| {
+                                ApiError::new(
+                                    "VENTOY_NEEDED",
+                                    format!(
+                                        "setting the drive up needs {}, which is not on this phone",
+                                        PINNED_RELEASE.file_name
+                                    ),
+                                    false,
+                                    "Download Ventoy, or choose the file if you have it.",
+                                )
+                            })?;
+                    File::open(stored).map_err(|error| {
+                        ApiError::storage("opening the downloaded Ventoy release", &error)
+                    })?
+                }
+            };
+            let setup = VentoySource {
+                archive: Box::new(archive),
+                release: PINNED_RELEASE,
+            };
+            manager.start_multiboot(device, image, image_name, Some(setup))?
+        }
+    })
 }
 
 /// Deletes an image from the multiboot drive behind `usb_fd` and returns
@@ -457,7 +581,7 @@ pub fn ventoy_release() -> VentoyRelease {
 /// Continues the interrupted job with a reconnected drive and the same
 /// image. Confirmation is required again.
 pub fn resume_flash(usb_fd: i32, image_fd: i32) -> Result<String, ApiError> {
-    let image = open_image(image_fd)?;
+    let image: Box<dyn ImageSource> = Box::new(take_file(image_fd)?);
     let device = open_usb(usb_fd)?;
     Ok(manager()?.resume(device, image)?)
 }
@@ -607,6 +731,49 @@ impl Downloads {
             .map(DownloadedFile::from)
     }
 
+    fn stored_path(&self, file_name: &str) -> Option<std::path::PathBuf> {
+        self.store
+            .list()
+            .into_iter()
+            .find(|stored| stored.file_name == file_name)
+            .map(|stored| stored.path)
+    }
+
+    /// A catalog entry with what is on the phone of it.
+    fn item(&self, entry: &catalog::Entry, stored: &[download::Stored]) -> CatalogItem {
+        CatalogItem {
+            id: entry.id.clone(),
+            name: entry.name.clone(),
+            version: entry.version.clone(),
+            kind: match entry.kind {
+                catalog::Kind::Linux => CatalogKind::Linux,
+                catalog::Kind::Rescue => CatalogKind::Rescue,
+                catalog::Kind::Windows => CatalogKind::Windows,
+            },
+            summary: entry.summary.clone(),
+            file_name: entry.file_name.clone(),
+            size_bytes: entry.size_bytes.map(signed),
+            capture_page: match &entry.source {
+                catalog::Source::MicrosoftPage { page, .. } => Some(page.clone()),
+                catalog::Source::Direct { .. } => None,
+            },
+            allows_raw: entry.allows(catalog::Mode::Raw),
+            allows_multiboot: entry.allows(catalog::Mode::Multiboot),
+            license: entry.license.clone(),
+            homepage: entry.homepage.clone(),
+            downloaded: stored
+                .iter()
+                .find(|stored| stored.origin == entry.id)
+                .cloned()
+                .map(DownloadedFile::from),
+            partial_bytes: entry
+                .file_name
+                .as_deref()
+                .and_then(|name| self.store.partial(name))
+                .map(|partial| signed(partial.bytes_done)),
+        }
+    }
+
     fn event(&self, download_id: &str, event: &download::Event) -> DownloadEvent {
         let state = match event.state {
             download::State::Starting => DownloadState::Starting,
@@ -666,37 +833,7 @@ pub fn catalog() -> Result<Vec<CatalogItem>, ApiError> {
         .catalog
         .entries
         .iter()
-        .map(|entry| CatalogItem {
-            id: entry.id.clone(),
-            name: entry.name.clone(),
-            version: entry.version.clone(),
-            kind: match entry.kind {
-                catalog::Kind::Linux => CatalogKind::Linux,
-                catalog::Kind::Rescue => CatalogKind::Rescue,
-                catalog::Kind::Windows => CatalogKind::Windows,
-            },
-            summary: entry.summary.clone(),
-            file_name: entry.file_name.clone(),
-            size_bytes: entry.size_bytes.map(signed),
-            capture_page: match &entry.source {
-                catalog::Source::MicrosoftPage { page, .. } => Some(page.clone()),
-                catalog::Source::Direct { .. } => None,
-            },
-            allows_raw: entry.allows(catalog::Mode::Raw),
-            allows_multiboot: entry.allows(catalog::Mode::Multiboot),
-            license: entry.license.clone(),
-            homepage: entry.homepage.clone(),
-            downloaded: stored
-                .iter()
-                .find(|stored| stored.origin == entry.id)
-                .cloned()
-                .map(DownloadedFile::from),
-            partial_bytes: entry
-                .file_name
-                .as_deref()
-                .and_then(|name| downloads.store.partial(name))
-                .map(|partial| signed(partial.bytes_done)),
-        })
+        .map(|entry| downloads.item(entry, &stored))
         .collect())
 }
 
@@ -801,4 +938,228 @@ pub(crate) fn pause_downloads() {
     if let Some(downloads) = DOWNLOADS.get() {
         downloads.manager.pause();
     }
+}
+
+// --- Plans, the wizard and the laptop advisor ----------------------------
+
+/// How an image ends up on a drive: the `mode` of a plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanMode {
+    /// Written over the whole drive.
+    Raw,
+    /// Copied as a file onto a multiboot (Ventoy) drive.
+    Multiboot,
+}
+
+impl From<plan::Mode> for PlanMode {
+    fn from(mode: plan::Mode) -> Self {
+        match mode {
+            plan::Mode::Raw => PlanMode::Raw,
+            plan::Mode::Multiboot => PlanMode::Multiboot,
+        }
+    }
+}
+
+impl From<PlanMode> for plan::Mode {
+    fn from(mode: PlanMode) -> Self {
+        match mode {
+            PlanMode::Raw => plan::Mode::Raw,
+            PlanMode::Multiboot => plan::Mode::Multiboot,
+        }
+    }
+}
+
+/// The drive a plan is checked against, as the core reported it.
+#[derive(Debug, Clone)]
+pub struct PlanDrive {
+    pub name: String,
+    pub capacity_bytes: i64,
+    /// Set when the drive is a multiboot drive whose images can be
+    /// managed: how many it holds and the room left.
+    pub multiboot_images: Option<u32>,
+    pub multiboot_free_bytes: Option<i64>,
+    /// Whether it is a multiboot drive whose images cannot be managed.
+    pub multiboot_unmanaged: bool,
+}
+
+/// What is known around a plan when it is checked for display.
+#[derive(Debug, Clone)]
+pub struct PlanContext {
+    /// The file of the user's own that the plan would write, if chosen.
+    pub own_file_name: Option<String>,
+    pub own_file_bytes: Option<i64>,
+    pub drive: Option<PlanDrive>,
+}
+
+/// A plan that passed the validator, with everything said about it. All
+/// of the text is written by the core.
+#[derive(Debug, Clone)]
+pub struct PlanPreview {
+    /// The catalog entry the plan is for; `None` for a file of the
+    /// user's own.
+    pub catalog_id: Option<String>,
+    pub mode: PlanMode,
+    pub summary: String,
+    /// Whether carrying the plan out erases the drive; `None` while that
+    /// depends on the drive.
+    pub erases_drive: Option<bool>,
+    pub warnings: Vec<String>,
+    /// What to do with the finished drive, in order.
+    pub next_steps: Vec<String>,
+}
+
+/// Checks a plan and says what carrying it out would do. Changes nothing.
+pub fn validate_plan(plan_json: String, context: PlanContext) -> Result<PlanPreview, ApiError> {
+    let downloads = downloads()?;
+    let parsed = plan::plan::parse(&plan_json, &downloads.catalog)?;
+    let image = match &parsed.image {
+        plan::Image::OwnFile => context.own_file_name.map(|name| plan::ImageFacts {
+            name,
+            bytes: context
+                .own_file_bytes
+                .and_then(|bytes| u64::try_from(bytes).ok()),
+        }),
+        plan::Image::Catalog(id) => downloads
+            .store
+            .list()
+            .into_iter()
+            .find(|stored| &stored.origin == id)
+            .map(|stored| plan::ImageFacts {
+                name: stored.file_name,
+                bytes: Some(stored.bytes),
+            }),
+    };
+    let drive = context.drive.map(|drive| plan::DriveFacts {
+        name: drive.name,
+        capacity_bytes: u64::try_from(drive.capacity_bytes).unwrap_or(0),
+        layout: match (drive.multiboot_images, drive.multiboot_free_bytes) {
+            (Some(images), Some(free)) => plan::DriveLayout::Multiboot {
+                images: images as usize,
+                free_bytes: u64::try_from(free).unwrap_or(0),
+            },
+            _ if drive.multiboot_unmanaged => plan::DriveLayout::MultibootUnmanaged,
+            _ => plan::DriveLayout::Plain,
+        },
+    });
+    let validated = plan::validate(
+        &plan_json,
+        &downloads.catalog,
+        &plan::Context { image, drive },
+    )?;
+    Ok(PlanPreview {
+        catalog_id: match validated.plan.image {
+            plan::Image::OwnFile => None,
+            plan::Image::Catalog(id) => Some(id),
+        },
+        mode: validated.plan.mode.into(),
+        summary: validated.summary,
+        erases_drive: validated.erases_drive,
+        warnings: validated.warnings,
+        next_steps: validated.next_steps,
+    })
+}
+
+/// The first question of the wizard: what the drive is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WizardGoal {
+    Linux,
+    Windows,
+    Repair,
+    OwnFile,
+}
+
+/// The catalog images that answer the wizard's second question for
+/// `goal`. Empty for a file of the user's own.
+pub fn wizard_images(goal: WizardGoal) -> Result<Vec<CatalogItem>, ApiError> {
+    let downloads = downloads()?;
+    let stored = downloads.store.list();
+    let goal = match goal {
+        WizardGoal::Linux => wizard::Goal::Linux,
+        WizardGoal::Windows => wizard::Goal::Windows,
+        WizardGoal::Repair => wizard::Goal::Repair,
+        WizardGoal::OwnFile => wizard::Goal::OwnFile,
+    };
+    Ok(wizard::images(&downloads.catalog, goal)
+        .into_iter()
+        .map(|entry| downloads.item(entry, &stored))
+        .collect())
+}
+
+/// One answer to the wizard's third question.
+#[derive(Debug, Clone)]
+pub struct WizardLayout {
+    pub mode: PlanMode,
+    /// Whether the image may be written this way.
+    pub allowed: bool,
+    pub title: String,
+    /// What the answer means, or why it is not open for this image.
+    pub detail: String,
+}
+
+/// The answers to the wizard's third question for a catalog entry, or for
+/// a file of the user's own when `catalog_id` is `None`.
+pub fn wizard_layouts(catalog_id: Option<String>) -> Result<Vec<WizardLayout>, ApiError> {
+    let image = catalog_id.as_deref().unwrap_or(plan::OWN_FILE);
+    Ok(wizard::layouts(&downloads()?.catalog, image)?
+        .into_iter()
+        .map(|layout| WizardLayout {
+            mode: layout.mode.into(),
+            allowed: layout.allowed,
+            title: layout.title,
+            detail: layout.detail,
+        })
+        .collect())
+}
+
+/// The plan for an image and a kind of drive, as `plan.json`. This is how
+/// the wizard and the sentence on the home screen write their plans.
+pub fn make_plan(catalog_id: Option<String>, mode: PlanMode) -> Result<String, ApiError> {
+    let image = catalog_id.as_deref().unwrap_or(plan::OWN_FILE);
+    Ok(wizard::plan_json(
+        &downloads()?.catalog,
+        image,
+        mode.into(),
+    )?)
+}
+
+/// What the laptop advisor knows about one maker's laptops. A field is
+/// `None` when the maker's pages do not say.
+#[derive(Debug, Clone)]
+pub struct LaptopHit {
+    pub maker: String,
+    pub lines: Vec<String>,
+    pub boot_menu: Option<String>,
+    pub setup: Option<String>,
+    pub secure_boot: Option<String>,
+    pub tpm: Option<String>,
+    pub notes: Vec<String>,
+    /// The maker's pages this was taken from.
+    pub sources: Vec<String>,
+}
+
+/// Searches the bundled laptop list, best match first. An empty query
+/// lists everything.
+pub fn advisor_search(query: String) -> Result<Vec<LaptopHit>, ApiError> {
+    let advisor = ADVISOR.get().ok_or_else(|| {
+        ApiError::new(
+            "NOT_INITIALISED",
+            "init_core has not been called",
+            false,
+            "Restart the app.",
+        )
+    })?;
+    Ok(advisor
+        .search(&query)
+        .into_iter()
+        .map(|laptop| LaptopHit {
+            maker: laptop.maker.clone(),
+            lines: laptop.lines.clone(),
+            boot_menu: laptop.boot_menu.clone(),
+            setup: laptop.setup.clone(),
+            secure_boot: laptop.secure_boot.clone(),
+            tpm: laptop.tpm.clone(),
+            notes: laptop.notes.clone(),
+            sources: laptop.sources.clone(),
+        })
+        .collect())
 }

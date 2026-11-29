@@ -104,7 +104,9 @@ void main() {
 
     await tester.tap(find.text('Continue'));
     await pumpBriefly(tester);
-    expect(core.calls, ['startRawFlash 41 42 ubuntu.iso']);
+    expect(core.calls, [
+      'startPlan own_file raw usb=41 file=ubuntu.iso ventoyFile=false',
+    ]);
     expect(platform.calls.last, 'startFlashService 1002');
 
     core.events.add(jobEvent(FlashState.awaitingConfirm, confirm: prompt));

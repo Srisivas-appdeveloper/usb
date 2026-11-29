@@ -13,31 +13,55 @@ export '../bridge/api.dart'
         FlashState,
         InterruptedJob,
         JobEvent,
+        LaptopHit,
         Library,
         LibraryItem,
-        VentoyRelease;
+        PlanContext,
+        PlanDrive,
+        PlanMode,
+        PlanPreview,
+        VentoyRelease,
+        WizardGoal,
+        WizardLayout;
 
 /// The Rust core as the UI sees it. An interface so screens and controllers
 /// can be tested without the native library.
 abstract interface class CoreApi {
   Future<bridge.DeviceReport> probeUsb(int usbFd);
 
-  Future<String> startRawFlash({
+  /// The plan for an image and a kind of drive, as plan.json. A null
+  /// [catalogId] stands for a file of the user's own. Throws if the
+  /// catalog does not allow the image to be written that way.
+  Future<String> makePlan({String? catalogId, required bridge.PlanMode mode});
+
+  /// Checks a plan and says what carrying it out would do.
+  Future<bridge.PlanPreview> validatePlan(
+    String planJson,
+    bridge.PlanContext context,
+  );
+
+  /// Carries out a plan. The core checks it again against the drive and
+  /// the image, and opens a catalog image itself; a file of the user's own
+  /// is handed over as [ownFileFd]. [ventoyArchiveFd] is a Ventoy release
+  /// the user chose as a file, for a drive that has to be set up.
+  Future<String> startPlan({
+    required String planJson,
     required int usbFd,
-    required int imageFd,
-    required String imageName,
+    int? ownFileFd,
+    String? ownFileName,
+    int? ventoyArchiveFd,
   });
 
   Future<String> resumeFlash({required int usbFd, required int imageFd});
 
-  /// Starts a multiboot job. With [ventoyArchiveFd] the drive is erased and
-  /// set up first; without it the image is added to a Ventoy drive.
-  Future<String> startMultiboot({
-    required int usbFd,
-    required int imageFd,
-    required String imageName,
-    int? ventoyArchiveFd,
-  });
+  /// The catalog images that answer the wizard's second question.
+  Future<List<bridge.CatalogItem>> wizardImages(bridge.WizardGoal goal);
+
+  /// The answers to the wizard's third question for an image.
+  Future<List<bridge.WizardLayout>> wizardLayouts(String? catalogId);
+
+  /// Searches the bundled list of laptop boot keys.
+  Future<List<bridge.LaptopHit>> advisorSearch(String query);
 
   /// Deletes an image from a multiboot drive and returns what is left.
   Future<bridge.Library> deleteLibraryImage({
@@ -92,14 +116,28 @@ class RustCoreApi implements CoreApi {
       bridge.probeUsb(usbFd: usbFd);
 
   @override
-  Future<String> startRawFlash({
+  Future<String> makePlan({String? catalogId, required bridge.PlanMode mode}) =>
+      bridge.makePlan(catalogId: catalogId, mode: mode);
+
+  @override
+  Future<bridge.PlanPreview> validatePlan(
+    String planJson,
+    bridge.PlanContext context,
+  ) => bridge.validatePlan(planJson: planJson, context: context);
+
+  @override
+  Future<String> startPlan({
+    required String planJson,
     required int usbFd,
-    required int imageFd,
-    required String imageName,
-  }) => bridge.startRawFlash(
+    int? ownFileFd,
+    String? ownFileName,
+    int? ventoyArchiveFd,
+  }) => bridge.startPlan(
+    planJson: planJson,
     usbFd: usbFd,
-    imageFd: imageFd,
-    imageName: imageName,
+    ownFileFd: ownFileFd,
+    ownFileName: ownFileName,
+    ventoyArchiveFd: ventoyArchiveFd,
   );
 
   @override
@@ -107,17 +145,16 @@ class RustCoreApi implements CoreApi {
       bridge.resumeFlash(usbFd: usbFd, imageFd: imageFd);
 
   @override
-  Future<String> startMultiboot({
-    required int usbFd,
-    required int imageFd,
-    required String imageName,
-    int? ventoyArchiveFd,
-  }) => bridge.startMultiboot(
-    usbFd: usbFd,
-    imageFd: imageFd,
-    imageName: imageName,
-    ventoyArchiveFd: ventoyArchiveFd,
-  );
+  Future<List<bridge.CatalogItem>> wizardImages(bridge.WizardGoal goal) =>
+      bridge.wizardImages(goal: goal);
+
+  @override
+  Future<List<bridge.WizardLayout>> wizardLayouts(String? catalogId) =>
+      bridge.wizardLayouts(catalogId: catalogId);
+
+  @override
+  Future<List<bridge.LaptopHit>> advisorSearch(String query) =>
+      bridge.advisorSearch(query: query);
 
   @override
   Future<bridge.Library> deleteLibraryImage({

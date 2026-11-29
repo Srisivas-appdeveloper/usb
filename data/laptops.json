@@ -1,0 +1,265 @@
+{
+  "schema": 1,
+  "checked": "2026-11-29",
+  "entries": [
+    {
+      "id": "dell",
+      "maker": "Dell",
+      "lines": [
+        "Latitude",
+        "Inspiron",
+        "XPS",
+        "Vostro",
+        "Alienware",
+        "G Series",
+        "Dell Pro",
+        "Dell Plus",
+        "Dell Pro Max"
+      ],
+      "boot_menu": "F12, tapped about once a second as soon as the Dell logo appears. Tap, do not hold.",
+      "setup": "F2, tapped about once a second as soon as the Dell logo appears.",
+      "secure_boot": "Dell's guide for installing Ubuntu says to open the settings and, under Secure Boot, set Secure Boot to Disabled; it adds that Ubuntu 20.04 and later support Secure Boot, and that turning it off may avoid problems.",
+      "tpm": "In the settings, under Security, one of these must be On or Enabled: Intel Platform Trust Technology, Trusted Platform Module, TPM 2.0 Security or Firmware TPM. Where it is varies by model.",
+      "notes": [],
+      "sources": [
+        "https://www.dell.com/support/kbdoc/en-us/000126121/access-uefi-bios-system-setup-from-windows-on-your-dell-system",
+        "https://www.dell.com/support/kbdoc/en-us/000131655/how-to-install-ubuntu-linux-on-your-dell-pc",
+        "https://www.dell.com/support/kbdoc/en-us/000189676/windows-10-how-to-enable-the-tpm-trusted-platform-module"
+      ]
+    },
+    {
+      "id": "hp-elitebook",
+      "maker": "HP",
+      "lines": [
+        "EliteBook"
+      ],
+      "boot_menu": "F9 when the HP logo appears; or press Esc quickly at power-on, then F9.",
+      "setup": "F10 when the HP logo appears.",
+      "secure_boot": null,
+      "tpm": "In the settings: Security > TPM Embedded Security.",
+      "notes": [
+        "Taken from the service guide of one model, the EliteBook 640 G10. HP's support site could not be read, so ProBook and ZBook are not covered."
+      ],
+      "sources": [
+        "https://kaas.hpcloud.hp.com/pdf-public/pdf_7742201_en-US-1.pdf"
+      ]
+    },
+    {
+      "id": "hp-pavilion",
+      "maker": "HP",
+      "lines": [
+        "Pavilion"
+      ],
+      "boot_menu": "Press Esc quickly at power-on, then F9.",
+      "setup": "Press Esc quickly at power-on, then F10; or F10 when the HP logo appears.",
+      "secure_boot": null,
+      "tpm": null,
+      "notes": [
+        "Taken from the service guide of one model, the Pavilion 15 of 2018. HP's support site could not be read, so Envy, Spectre and OMEN are not covered."
+      ],
+      "sources": [
+        "https://kaas.hpcloud.hp.com/pdf-public/pdf_13029787_en-US-1.pdf"
+      ]
+    },
+    {
+      "id": "lenovo-thinkpad",
+      "maker": "Lenovo",
+      "lines": [
+        "ThinkPad"
+      ],
+      "boot_menu": "F12 when the logo screen is shown.",
+      "setup": "F1, pressed repeatedly when the logo screen is shown.",
+      "secure_boot": "Lenovo says: if the computer cannot start from the selected drive, disable Secure Boot and try again, and enable it again once the system is installed.",
+      "tpm": "In the settings: Security > Security Chip; the security chip for TPM 2.0 must be set to Active.",
+      "notes": [
+        "Taken from the user guides of the ThinkPad E14 Gen 5, T14s Gen 3 and X1 Carbon Gen 13."
+      ],
+      "sources": [
+        "https://download.lenovo.com/pccbbs/mobiles_pdf/e14_gen5_e16_gen1_ug_en.pdf",
+        "https://download.lenovo.com/pccbbs/mobiles_pdf/t14s_gen3_x13_gen3_ug_en.pdf",
+        "https://download.lenovo.com/pccbbs/mobiles_pdf/x1_carbon_gen13_ug_en.pdf"
+      ]
+    },
+    {
+      "id": "lenovo-ideapad",
+      "maker": "Lenovo",
+      "lines": [
+        "IdeaPad",
+        "Legion",
+        "Yoga"
+      ],
+      "boot_menu": "F12 (or Fn + F12), pressed repeatedly when the Lenovo logo appears. On an IdeaPad with a Novo button: turn the laptop off, press the Novo button and choose the boot menu.",
+      "setup": "F2 (or Fn + F2), pressed repeatedly when the Lenovo logo appears.",
+      "secure_boot": "Lenovo says: if the computer cannot start from the selected drive, disable Secure Boot and try again.",
+      "tpm": null,
+      "notes": [
+        "F12 is taken from an IdeaPad 5 and a Legion 7 guide. For Yoga, Lenovo's pages read here only give F2 for the settings."
+      ],
+      "sources": [
+        "https://download.lenovo.com/consumer/mobiles_pub/ideapad_5itl_ug_en.pdf",
+        "https://download.lenovo.com/manual/legion7_16_7/user_guide/en/moreinfo_change_settings_BIOS.html",
+        "https://download.lenovo.com/pccbbs/pubs/legion_pro5_16irx9/ug/html_en/en/task_start_bios_setup.html",
+        "https://download.lenovo.com/pccbbs/mobiles_pdf/x1_carbon_gen13_ug_en.pdf"
+      ]
+    },
+    {
+      "id": "asus",
+      "maker": "ASUS",
+      "lines": [],
+      "boot_menu": "Shut the laptop down completely. Hold Esc and press the power button; let go of Esc when the boot menu appears. If that does not work, open the settings and press F8 there.",
+      "setup": "Shut the laptop down completely. Hold F2 and press the power button; let go of F2 when the settings appear.",
+      "secure_boot": "If the USB drive is not listed in the boot menu, ASUS says to open the settings and set Boot > Fast Boot to Disabled, then Security > Secure Boot > Secure Boot Control to Disabled. Settings vary a little by model.",
+      "tpm": "In the settings: Advanced > Trusted Computing > Security Device Support > Enable. If there is no Trusted Computing entry, the TPM cannot be switched on there.",
+      "notes": [
+        "ASUS documents all its notebooks together; its pages do not name Zenbook, Vivobook, ROG or TUF separately."
+      ],
+      "sources": [
+        "https://www.asus.com/us/support/faq/1013017/",
+        "https://www.asus.com/global/support/faq/1008829/",
+        "https://www.asus.com/support/faq/1046308/"
+      ]
+    },
+    {
+      "id": "acer",
+      "maker": "Acer",
+      "lines": [
+        "Aspire",
+        "Swift",
+        "Nitro",
+        "Predator"
+      ],
+      "boot_menu": "F12, pressed repeatedly at power-on, but only after it has been switched on: open the settings with F2, enable \"F12 Boot Menu\" and save.",
+      "setup": "F2 while the Acer or Predator logo is shown.",
+      "secure_boot": "The Boot tab of the settings has a Secure Boot entry that enables or disables the check.",
+      "tpm": "The Security tab of the settings has \"Change TPM (TCM) State\" to enable or disable the TPM.",
+      "notes": [
+        "F2 is taken from the manuals of an Aspire, a Swift, a Nitro and a Predator. The F12 boot menu, Secure Boot and TPM entries are taken from the guides of a Nitro and an Aspire only."
+      ],
+      "sources": [
+        "https://global-download.acer.com/GDFiles/Document/User%20Manual/User%20Manual_Acer_2.0_A_A.pdf?acerid=638705420099879336&Step1=&Step2=&Step3=ASPIRE+A315-24P&OS=ALL&LC=en&BC=ACER&SC=PA_6",
+        "https://global-download.acer.com/GDFiles/Document/User%20Manual/User%20Manual_Acer_1.0_A_A.pdf?acerid=638483354919886724&Step3=SFG14-73T&OS=ALL&LC=en&BC=ACER&SC=PA_6",
+        "https://global-download.acer.com/GDFiles/Document/User%20Manual%20W11/User%20Manual%20W11_Acer_1.0_A_A.pdf?acerid=637789324751544817&Step1=&Step2=&Step3=NITRO+AN515-55&OS=ALL&LC=en&BC=ACER&SC=PA_6",
+        "https://global-download.acer.com/GDFiles/Document/User%20Manual/User%20Manual_Acer_2.0_A_A.pdf?acerid=638707085482391210&Step1=&Step2=&Step3=PREDATOR+PHN16-71&OS=ALL&LC=en&BC=ACER&SC=AAP_5",
+        "https://global-download.acer.com/GDFiles/Document/Lifecycle%20Ext.%20Guide/Lifecycle%20Ext.%20Guide_Acer_1.0_A_A.pdf?acerid=638730493332102142&Step1=&Step2=&Step3=NITRO+NL16-71G&OS=ALL&LC=en&BC=ACER&SC=PA_6",
+        "https://global-download.acer.com/GDFiles/Document/Lifecycle%20Ext.%20Guide/Lifecycle%20Ext.%20Guide_Acer_1.0_A_A.pdf?acerid=638436737940242942&Step1=&Step2=&Step3=ASPIRE+A16-51GM&OS=ALL&LC=en&BC=ACER&SC=PA_6"
+      ]
+    },
+    {
+      "id": "surface",
+      "maker": "Microsoft",
+      "lines": [
+        "Surface Pro",
+        "Surface Laptop",
+        "Surface Go",
+        "Surface Book",
+        "Surface Studio"
+      ],
+      "boot_menu": "There is no boot menu key. With the Surface off, hold the volume-down button, press and release the power button, and keep holding volume-down until spinning dots appear under the logo; it then starts from the USB drive.",
+      "setup": "With the Surface off, hold the volume-up button, press and release the power button, and keep holding volume-up until the UEFI screen appears.",
+      "secure_boot": "The Security section of the UEFI screen turns Secure Boot on or off.",
+      "tpm": null,
+      "notes": [
+        "Unplug every other USB device first: Microsoft says a Surface tries to start from any of them.",
+        "In the UEFI screen's Boot configuration, under Advanced options, \"Enable Boot from USB devices\" must be On."
+      ],
+      "sources": [
+        "https://support.microsoft.com/en-us/surface/drivers-firmware/boot-surface-from-a-usb-device",
+        "https://support.microsoft.com/en-us/surface/drivers-firmware/how-to-use-surface-uefi"
+      ]
+    },
+    {
+      "id": "msi",
+      "maker": "MSI",
+      "lines": [],
+      "boot_menu": "F11 right after the MSI logo shows. On some models the boot priority has to be changed before the USB drive is listed.",
+      "setup": "Delete, pressed repeatedly when the MSI logo shows.",
+      "secure_boot": null,
+      "tpm": "In the settings, on the Security or Advanced page: Trusted Computing > Security Device Support > Enabled. MSI says most of its notebooks that support Windows 10 have TPM 2.0 enabled already.",
+      "notes": [
+        "The F11 boot menu is taken from MSI notebook documents of 2016; MSI's current support pages could not be read."
+      ],
+      "sources": [
+        "https://storage-asset.msi.com/global/picture/faq/10015790@2021-1004-0718-129240@kb_04202_en.pdf",
+        "https://download-2.msi.com/archive/mnu_exe/nb/MS-1563_v1.1_English.pdf",
+        "https://storage-asset.msi.com/files/pdf/How_to_make_a_bootable_flash_disk_and_to_flash_BIOS_en.pdf",
+        "https://asset.msi.com/global/picture/faq/10016371@2016-0309-0515-521101@FAQ_0000000001971_EN.pdf"
+      ]
+    },
+    {
+      "id": "samsung",
+      "maker": "Samsung",
+      "lines": [
+        "Galaxy Book"
+      ],
+      "boot_menu": "Shut the laptop down completely (not sleep). Press the power button, then press F10 at once and repeatedly, or hold it, until the boot menu appears.",
+      "setup": "F2, pressed repeatedly before the Samsung logo appears.",
+      "secure_boot": null,
+      "tpm": null,
+      "notes": [
+        "Samsung says it only supports the Windows that the laptop shipped with."
+      ],
+      "sources": [
+        "https://www.samsung.com/us/support/answer/ANS10002820/",
+        "https://www.samsung.com/hk_en/support/computing/how-to-run-pc-diagnostics-on-your-samsung-galaxy-book6/"
+      ]
+    },
+    {
+      "id": "framework",
+      "maker": "Framework",
+      "lines": [
+        "Framework Laptop"
+      ],
+      "boot_menu": "F12, tapped repeatedly while the laptop starts. If the USB drive is not listed, unplug it and plug it back in while the list is shown.",
+      "setup": "F2, tapped just before the Framework logo.",
+      "secure_boot": "Framework says to leave Secure Boot on if unsure, and that some Linux USB drives fail to start unless it is off. To turn it off: in the settings, Administer Secure Boot > Enforce Secure Boot > Disabled, then F10 (on 11th and 12th Gen Intel models it is under Security > Secure Boot).",
+      "tpm": null,
+      "notes": [],
+      "sources": [
+        "https://knowledgebase.frame.work/how-do-i-boot-from-a-usb-drive-H1uzph2Ru",
+        "https://guides.frame.work/Guide/Windows+11+Installation+on+the+Framework+Laptop+13/675?lang=en",
+        "https://knowledgebase.frame.work/secure-boot-explained-H1LAQtzzyx"
+      ]
+    },
+    {
+      "id": "mac-intel",
+      "maker": "Apple",
+      "lines": [
+        "Mac with Intel processor",
+        "MacBook",
+        "iMac"
+      ],
+      "boot_menu": "Hold Option (Alt) while the Mac starts, until Startup Manager lists the disks to start from.",
+      "setup": null,
+      "secure_boot": "A Mac with the Apple T2 chip does not start from external drives by default. Start up from macOS Recovery, choose Utilities > Startup Security Utility, and allow starting up from external or removable media.",
+      "tpm": null,
+      "notes": [
+        "Apple says some key combinations do not work while a firmware password is set."
+      ],
+      "sources": [
+        "https://support.apple.com/en-us/102603",
+        "https://support.apple.com/en-us/102522",
+        "https://support.apple.com/en-us/111336"
+      ]
+    },
+    {
+      "id": "mac-apple-silicon",
+      "maker": "Apple",
+      "lines": [
+        "Mac with Apple silicon",
+        "MacBook",
+        "iMac"
+      ],
+      "boot_menu": "Hold the power button while the Mac starts, until the startup options screen shows the startup disks.",
+      "setup": null,
+      "secure_boot": null,
+      "tpm": null,
+      "notes": [
+        "Apple's pages describe this for starting macOS from an external disk. They do not say that a Mac with Apple silicon can start the Linux or Windows images BootPilot writes."
+      ],
+      "sources": [
+        "https://support.apple.com/en-us/102603",
+        "https://support.apple.com/en-us/111336"
+      ]
+    }
+  ]
+}

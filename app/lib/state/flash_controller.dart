@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../core/core_api.dart';
-import '../plan/plan_sentence.dart';
 import '../platform/platform_bridge.dart';
 import 'failure.dart';
 
@@ -16,14 +15,21 @@ class FlashController extends ChangeNotifier {
 
   StreamSubscription<JobEvent>? _events;
 
+  /// The image of the plan: a file of the user's own, or else a catalog
+  /// entry by its id. At most one of the two is set.
   PickedImage? image;
+  String? catalogId;
 
   /// How the image is to end up on the drive.
   PlanMode mode = PlanMode.raw;
 
-  /// The Ventoy release archive the user picked, needed to set a drive up
-  /// as a multiboot drive.
+  /// A Ventoy release the user chose as a file, to set a drive up as a
+  /// multiboot drive. Without one the core uses the downloaded release.
   PickedImage? ventoyArchive;
+
+  /// What the core said to do with the finished drive, kept from the plan
+  /// the running job was started from.
+  List<String> nextSteps = const [];
   bool starting = false;
 
   /// Why the last attempt to pick an image or start a job failed.
@@ -62,23 +68,38 @@ class FlashController extends ChangeNotifier {
   Future<void> pickImage() async {
     failure = null;
     try {
-      image = await platform.pickImage() ?? image;
+      final picked = await platform.pickImage();
+      if (picked != null) {
+        image = picked;
+        catalogId = null;
+      }
     } catch (error) {
       failure = AppFailure.from(error);
     }
     notifyListeners();
   }
 
-  /// Makes a downloaded file the image of the plan.
-  void useImage(PickedImage value) {
+  /// Makes a catalog entry the image of the plan.
+  void useCatalog(String id) {
     failure = null;
-    image = value;
+    catalogId = id;
+    image = null;
     notifyListeners();
   }
 
-  /// Makes a downloaded Ventoy release the one to set drives up with.
-  void useVentoyArchive(PickedImage value) {
-    ventoyArchive = value;
+  /// Takes the image and the kind of drive from a plan the core has
+  /// validated. [ownFile] is the file a plan for a file of the user's own
+  /// was made with.
+  void applyPlan(PlanPreview plan, {PickedImage? ownFile}) {
+    failure = null;
+    mode = plan.mode;
+    if (plan.catalogId != null) {
+      catalogId = plan.catalogId;
+      image = null;
+    } else {
+      catalogId = null;
+      image = ownFile ?? image;
+    }
     notifyListeners();
   }
 
@@ -97,14 +118,25 @@ class FlashController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Starts the job the plan describes on [deviceId].
+  /// Starts the job the plan describes on [deviceId], or resumes the
+  /// interrupted flash from the image at [resumeUri].
   ///
-  /// A raw flash, or the resuming of one, waits for the wipe confirmation.
-  /// So does setting a drive up as a multiboot drive. Adding an image to a
-  /// drive that [driveIsMultiboot] erases nothing and starts copying.
-  Future<void> start(int deviceId, {required bool driveIsMultiboot}) async {
-    final picked = image;
-    if (picked == null || starting) return;
+  /// The core checks the plan again and decides what the job is. A single
+  /// bootable drive, the resuming of one, and a multiboot drive that has to
+  /// be set up wait for the wipe confirmation; an image added to a drive
+  /// that already is a multiboot drive erases nothing and starts copying.
+  /// The Ventoy file the user chose is handed over only [withVentoyFile].
+  Future<void> start(
+    int deviceId, {
+    String? resumeUri,
+    bool withVentoyFile = false,
+    List<String> nextSteps = const [],
+  }) async {
+    final resuming = interrupted != null;
+    if (starting) return;
+    if (resuming ? resumeUri == null : image == null && catalogId == null) {
+      return;
+    }
     starting = true;
     failure = null;
     notifyListeners();
@@ -114,21 +146,19 @@ class FlashController extends ChangeNotifier {
       final usbFd = await platform.openUsb(deviceId);
       final String id;
       try {
-        final imageFd = await platform.openImage(picked.uri);
-        if (interrupted != null) {
-          id = await core.resumeFlash(usbFd: usbFd, imageFd: imageFd);
-        } else if (mode == PlanMode.raw) {
-          id = await core.startRawFlash(
+        if (resuming) {
+          id = await core.resumeFlash(
             usbFd: usbFd,
-            imageFd: imageFd,
-            imageName: picked.name,
+            imageFd: await platform.openImage(resumeUri!),
           );
         } else {
-          final archive = driveIsMultiboot ? null : ventoyArchive;
-          id = await core.startMultiboot(
+          final own = image;
+          final archive = withVentoyFile ? ventoyArchive : null;
+          id = await core.startPlan(
+            planJson: await core.makePlan(catalogId: catalogId, mode: mode),
             usbFd: usbFd,
-            imageFd: imageFd,
-            imageName: picked.name,
+            ownFileFd: own == null ? null : await platform.openImage(own.uri),
+            ownFileName: own?.name,
             ventoyArchiveFd: archive == null
                 ? null
                 : await platform.openImage(archive.uri),
@@ -139,6 +169,7 @@ class FlashController extends ChangeNotifier {
         rethrow;
       }
       _attach(id);
+      this.nextSteps = nextSteps;
       try {
         // From here the service owns the USB connection and closes it when
         // the job ends.
@@ -188,6 +219,7 @@ class FlashController extends ChangeNotifier {
     event = null;
     prompt = null;
     lastRunning = null;
+    nextSteps = const [];
     notifyListeners();
   }
 
