@@ -12,6 +12,7 @@ use bootpilot_plan::advisor::Advisor;
 use bootpilot_plan::{self as plan, wizard};
 use bootpilot_usbio::guard::{self, Eligibility};
 use bootpilot_usbio::{BlockDevice, DeviceError};
+use bootpilot_ventoy::library::IMAGES_FOLDER;
 use bootpilot_ventoy::PINNED_RELEASE;
 use flutter_rust_bridge::frb;
 
@@ -158,26 +159,57 @@ pub struct LibraryItem {
     pub bytes: i64,
 }
 
-/// The images on a multiboot drive and the room left for more.
+/// The images on a multiboot drive and how its space is used.
 #[derive(Debug, Clone)]
 pub struct Library {
+    /// The name of the folder that holds the images.
+    pub folder: String,
+    /// The images in that folder: the ones the app adds to and deletes.
     pub images: Vec<LibraryItem>,
+    /// Images outside the folder, in the drive's top folder. They are
+    /// never changed except by `move_library_images`.
+    pub loose: Vec<LibraryItem>,
+    /// What to tell the user about the images outside the folder; `None`
+    /// when there are none.
+    pub loose_notice: Option<String>,
+    /// Why Ventoy's settings file on the drive cannot be changed, if it
+    /// cannot; no image can be added until that is put right.
+    pub settings_problem: Option<String>,
+    /// Space taken by the images in the folder.
+    pub images_bytes: i64,
+    /// Space taken by other files: the user's own, and images outside
+    /// the folder.
+    pub other_bytes: i64,
     pub free_bytes: i64,
+    /// The largest image that can still be added.
+    pub room_bytes: i64,
     pub total_bytes: i64,
 }
 
 impl From<bootpilot_ventoy::library::Library> for Library {
     fn from(library: bootpilot_ventoy::library::Library) -> Self {
-        Library {
-            images: library
-                .images
+        let items = |files: Vec<bootpilot_ventoy::library::FileInfo>| {
+            files
                 .into_iter()
                 .map(|file| LibraryItem {
                     name: file.name,
                     bytes: signed(file.size),
                 })
-                .collect(),
+                .collect::<Vec<_>>()
+        };
+        Library {
+            folder: IMAGES_FOLDER.to_string(),
+            loose_notice: multiboot::loose_notice(&library),
+            images: items(library.images),
+            loose: items(library.loose),
+            // The problem and what to do about it, in one text.
+            settings_problem: library.config_problem.map(|problem| {
+                format!("{problem}. {}", jobs::ErrorCode::VentoyConfigInvalid.hint())
+            }),
+            images_bytes: signed(library.images_bytes),
+            other_bytes: signed(library.other_bytes),
             free_bytes: signed(library.free_bytes),
+            room_bytes: signed(library.room_bytes),
             total_bytes: signed(library.total_bytes),
         }
     }
@@ -512,7 +544,8 @@ pub fn start_plan(
                 LibraryState::NotVentoy => plan::DriveLayout::Plain,
                 LibraryState::Ready(library) => plan::DriveLayout::Multiboot {
                     images: library.images.len(),
-                    free_bytes: library.free_bytes,
+                    loose: library.loose.len(),
+                    room_bytes: library.room_bytes,
                 },
                 LibraryState::Unsupported(_) | LibraryState::Unreadable(_) => {
                     plan::DriveLayout::MultibootUnmanaged
@@ -561,11 +594,21 @@ pub fn start_plan(
     })
 }
 
-/// Deletes an image from the multiboot drive behind `usb_fd` and returns
-/// what is left on it.
+/// Deletes an image from the images folder of the multiboot drive behind
+/// `usb_fd` and returns what is left on it. Nothing outside that folder
+/// can be deleted this way.
 pub fn delete_library_image(usb_fd: i32, name: String) -> Result<Library, ApiError> {
     let mut device = open_usb(usb_fd)?;
     Ok(multiboot::delete_image(device.as_mut(), &name)?.into())
+}
+
+/// Moves the images in the top folder of the multiboot drive behind
+/// `usb_fd` into its images folder, and limits the boot menu to that
+/// folder. The files are renamed, not copied, and nothing else on the
+/// drive changes. Only ever called because the user asked for it.
+pub fn move_library_images(usb_fd: i32) -> Result<Library, ApiError> {
+    let mut device = open_usb(usb_fd)?;
+    Ok(multiboot::move_images(device.as_mut())?.into())
 }
 
 /// The Ventoy release multiboot drives are set up with.
@@ -975,9 +1018,11 @@ pub struct PlanDrive {
     pub name: String,
     pub capacity_bytes: i64,
     /// Set when the drive is a multiboot drive whose images can be
-    /// managed: how many it holds and the room left.
+    /// managed: how many its images folder holds, how many lie outside
+    /// it, and the largest image that can still be added.
     pub multiboot_images: Option<u32>,
-    pub multiboot_free_bytes: Option<i64>,
+    pub multiboot_loose_images: u32,
+    pub multiboot_room_bytes: Option<i64>,
     /// Whether it is a multiboot drive whose images cannot be managed.
     pub multiboot_unmanaged: bool,
 }
@@ -1032,10 +1077,11 @@ pub fn validate_plan(plan_json: String, context: PlanContext) -> Result<PlanPrev
     let drive = context.drive.map(|drive| plan::DriveFacts {
         name: drive.name,
         capacity_bytes: u64::try_from(drive.capacity_bytes).unwrap_or(0),
-        layout: match (drive.multiboot_images, drive.multiboot_free_bytes) {
-            (Some(images), Some(free)) => plan::DriveLayout::Multiboot {
+        layout: match (drive.multiboot_images, drive.multiboot_room_bytes) {
+            (Some(images), Some(room)) => plan::DriveLayout::Multiboot {
                 images: images as usize,
-                free_bytes: u64::try_from(free).unwrap_or(0),
+                loose: drive.multiboot_loose_images as usize,
+                room_bytes: u64::try_from(room).unwrap_or(0),
             },
             _ if drive.multiboot_unmanaged => plan::DriveLayout::MultibootUnmanaged,
             _ => plan::DriveLayout::Plain,

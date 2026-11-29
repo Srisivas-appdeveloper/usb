@@ -1,9 +1,9 @@
 //! The `plan.json` contract and its validator.
 
 use bootpilot_catalog::{Catalog, Entry, Kind, Mode};
-use bootpilot_disk::exfat;
 use bootpilot_usbio::guard::format_capacity;
 use bootpilot_ventoy::install::{self, Identity, SECTOR};
+use bootpilot_ventoy::library::IMAGES_FOLDER;
 use bootpilot_ventoy::PINNED_RELEASE;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -219,7 +219,14 @@ pub enum DriveLayout {
     /// Not a multiboot drive.
     Plain,
     /// A multiboot drive whose images can be managed.
-    Multiboot { images: usize, free_bytes: u64 },
+    Multiboot {
+        /// Images in the drive's images folder.
+        images: usize,
+        /// Images outside it, in the top folder.
+        loose: usize,
+        /// The largest image that can still be added.
+        room_bytes: u64,
+    },
     /// A multiboot drive whose images cannot be listed or added to.
     MultibootUnmanaged,
 }
@@ -268,7 +275,7 @@ fn room_as_multiboot(capacity_bytes: u64) -> Option<u64> {
         volume_serial: 0,
     };
     let layout = install::Plan::new(capacity_bytes / SECTOR as u64, identity).ok()?;
-    exfat::capacity_when_empty(layout.data.sectors, layout.cluster_sectors).ok()
+    layout.image_room().ok()
 }
 
 fn capitalised(text: &str) -> String {
@@ -326,15 +333,15 @@ pub fn validate(
                     )));
                 }
             }
-            (Mode::Multiboot, DriveLayout::Multiboot { free_bytes, .. }) => {
-                if bytes > *free_bytes {
+            (Mode::Multiboot, DriveLayout::Multiboot { room_bytes, .. }) => {
+                if bytes > *room_bytes {
                     return Err(PlanError::new(
                         ErrorCode::NoSpace,
                         Some(plan.mode),
                         format!(
-                            "{image_title} is {} but the multiboot drive has only {} free",
+                            "{image_title} is {} but the multiboot drive has room for only {}",
                             format_capacity(bytes),
-                            format_capacity(*free_bytes)
+                            format_capacity(*room_bytes)
                         ),
                     ));
                 }
@@ -369,43 +376,58 @@ pub fn validate(
         ),
         (Mode::Multiboot, Some(_)) if adding => (
             format!(
-                "{image_title} will be copied onto {drive_name} as one more image. Nothing on \
-                 the drive is erased."
+                "{image_title} will be copied into the {IMAGES_FOLDER} folder of {drive_name} \
+                 as one more image. Nothing on the drive is erased, and no file outside that \
+                 folder is touched."
             ),
             Some(false),
         ),
         (Mode::Multiboot, Some(_)) => (
             format!(
-                "{} will be erased and set up as a multiboot drive with Ventoy {ventoy}, then \
-                 {image_title} copied onto it. More images can be added later without erasing.",
+                "{} will be erased, everything on it included, and set up as a multiboot drive \
+                 with Ventoy {ventoy}. {image_title} is then copied into its {IMAGES_FOLDER} \
+                 folder. Afterwards more images can be added without erasing, and your own \
+                 files can be copied onto the drive beside that folder.",
                 capitalised(drive_name)
             ),
             Some(true),
         ),
         (Mode::Multiboot, None) => (
             format!(
-                "{image_title} will be copied onto a multiboot drive. A drive that is not one \
-                 yet is erased first and set up with Ventoy {ventoy}."
+                "{image_title} will be copied into the {IMAGES_FOLDER} folder of a multiboot \
+                 drive. A drive that is not one yet is erased first, everything on it included, \
+                 and set up with Ventoy {ventoy}; your own files can be copied onto it \
+                 afterwards."
             ),
             None,
         ),
     };
 
     let mut warnings = Vec::new();
-    if plan.mode == Mode::Raw {
-        match drive.map(|drive| &drive.layout) {
-            Some(DriveLayout::Multiboot { images: 0, .. }) => warnings.push(
+    if let Some(DriveLayout::Multiboot { images, loose, .. }) = drive.map(|drive| &drive.layout) {
+        let all = images + loose;
+        match plan.mode {
+            Mode::Raw if all == 0 => warnings.push(
                 "This is a multiboot drive. Writing a single bootable drive over it removes \
-                 Ventoy from it."
+                 Ventoy and every other file from it."
                     .to_string(),
             ),
-            Some(DriveLayout::Multiboot { images, .. }) => warnings.push(format!(
-                "This is a multiboot drive holding {images} {}. Writing a single bootable \
-                 drive over it erases {}.",
-                if *images == 1 { "image" } else { "images" },
-                if *images == 1 { "it" } else { "all of them" },
+            Mode::Raw => warnings.push(format!(
+                "This is a multiboot drive holding {all} {}. Writing a single bootable drive \
+                 over it erases {} and every other file on it.",
+                if all == 1 { "image" } else { "images" },
+                if all == 1 { "it" } else { "all of them" },
             )),
-            _ => {}
+            Mode::Multiboot if *loose > 0 => warnings.push(format!(
+                "{loose} {} on this drive {} outside the {IMAGES_FOLDER} folder. Once that \
+                 folder is in use, the boot menu lists only what is in it. Nothing is moved \
+                 or deleted by adding an image; the drive's sheet offers to move {} into the \
+                 folder.",
+                if *loose == 1 { "image" } else { "images" },
+                if *loose == 1 { "is" } else { "are" },
+                if *loose == 1 { "it" } else { "them" },
+            )),
+            Mode::Multiboot => {}
         }
     }
 

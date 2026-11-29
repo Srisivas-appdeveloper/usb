@@ -218,7 +218,8 @@ void main() {
     expect(drive.name, 'SanDisk Ultra 30.8 GB');
     expect(drive.capacityBytes, 30752636928);
     expect(drive.multibootImages, 2);
-    expect(drive.multibootFreeBytes, 18700000000);
+    expect(drive.multibootLooseImages, 0);
+    expect(drive.multibootRoomBytes, 18700000000);
     expect(drive.multibootUnmanaged, isFalse);
     expect(core.lastPlanContext!.ownFileName, 'ubuntu.iso');
     expect(core.lastPlanContext!.ownFileBytes, 6200000000);

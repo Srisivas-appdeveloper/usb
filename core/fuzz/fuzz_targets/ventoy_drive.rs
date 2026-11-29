@@ -1,5 +1,6 @@
 //! A Ventoy drive whose partition table, EFI label and exFAT volume are
-//! damaged, used the way the app uses one: listed, added to, deleted from.
+//! damaged, used the way the app uses one: listed, added to, deleted from,
+//! and its images moved into the images folder.
 #![no_main]
 
 use std::sync::{Arc, OnceLock};
@@ -8,7 +9,7 @@ use bootpilot_fuzz::{
     add_file, damage, name, repair_checksums, size, ventoy_base, Drive, Input, Map, DATA_SECTORS,
     DATA_START, SECTOR,
 };
-use bootpilot_jobs::multiboot::{delete_image, read_library};
+use bootpilot_jobs::multiboot::{delete_image, move_images, read_library};
 use bootpilot_ventoy::library;
 use libfuzzer_sys::fuzz_target;
 
@@ -53,32 +54,47 @@ fuzz_target!(|data: &[u8]| {
     let partition = DATA_START..table_efi.max(DATA_START);
     drive.allow_writes(partition.clone());
 
-    for _ in 0..6 {
+    for _ in 0..8 {
         if input.is_empty() {
             break;
         }
-        match input.byte() % 4 {
+        match input.byte() % 5 {
             0 => {
                 let _ = read_library(&mut drive);
             }
             1 => {
+                // The steps of the job that adds an image.
+                let (file, bytes) = (name(&mut input), size(&mut input));
                 if let Ok(mut volume) = library::open(&mut drive) {
-                    add_file(
-                        &mut drive,
-                        &mut volume,
-                        &partition,
-                        &name(&mut input),
-                        size(&mut input),
-                    );
+                    if let Ok(pending) = library::prepare(&mut drive, &mut volume, 1_795_861_231) {
+                        if library::check_room(&volume, &pending, bytes).is_ok() {
+                            add_file(
+                                &mut drive,
+                                &mut volume,
+                                &partition,
+                                Some(library::IMAGES_FOLDER),
+                                &file,
+                                bytes,
+                            );
+                            let _ =
+                                library::finish(&mut drive, &mut volume, &pending, 1_795_861_231);
+                        }
+                    }
                 }
             }
             2 => {
                 let _ = delete_image(&mut drive, &name(&mut input));
             }
-            _ => {
+            3 => {
                 if let Ok(found) = library::list(&mut drive) {
                     assert!(found.free_bytes <= found.total_bytes);
+                    assert!(found.room_bytes <= found.free_bytes);
+                    assert!(found.other_bytes <= found.total_bytes);
+                    assert!(!(found.menu_limited && found.config_problem.is_some()));
                 }
+            }
+            _ => {
+                let _ = move_images(&mut drive);
             }
         }
     }

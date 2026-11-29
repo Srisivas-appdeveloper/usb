@@ -66,8 +66,12 @@ impl Stick {
     }
 
     fn add(&mut self, name: &str, data: &[u8]) -> Result<(), ExfatError> {
+        self.add_in(None, name, data)
+    }
+
+    fn add_in(&mut self, folder: Option<&str>, name: &str, data: &[u8]) -> Result<(), ExfatError> {
         let mut volume = self.open();
-        let allocation = volume.allocate(&mut self.device, name, data.len() as u64)?;
+        let allocation = volume.allocate(&mut self.device, folder, name, data.len() as u64)?;
         self.write_data(&volume, &allocation, data);
         volume.commit(&mut self.device, &allocation, NOW)
     }
@@ -85,9 +89,13 @@ impl Stick {
     }
 
     fn names(&mut self) -> Vec<String> {
+        self.names_in(None)
+    }
+
+    fn names_in(&mut self, folder: Option<&str>) -> Vec<String> {
         let volume = self.open();
         volume
-            .list(&mut self.device)
+            .list(&mut self.device, folder)
             .unwrap()
             .into_iter()
             .map(|file| file.name)
@@ -139,6 +147,12 @@ impl Stick {
 /// On macOS, has the system's exFAT driver read every listed file and
 /// compares it with what was written.
 fn assert_system_reads(stick: &mut Stick, expected: &[(&str, &[u8])]) {
+    assert_system_reads_tree(stick, expected.len(), expected);
+}
+
+/// The same for files given by their path, on a volume whose top folder
+/// holds `top_entries` files and folders.
+fn assert_system_reads_tree(stick: &mut Stick, top_entries: usize, expected: &[(&str, &[u8])]) {
     if !cfg!(target_os = "macos") {
         return;
     }
@@ -171,8 +185,7 @@ fn assert_system_reads(stick: &mut Stick, expected: &[(&str, &[u8])]) {
     // macOS reports names in decomposed Unicode form, so the listing is
     // compared by count and each file is opened by its own name.
     assert_eq!(
-        seen,
-        expected.len(),
+        seen, top_entries,
         "the system lists the same number of files"
     );
     for ((name, data), read) in expected.iter().zip(contents) {
@@ -198,7 +211,7 @@ fn a_new_volume_is_empty_labelled_and_clean() {
         let mut stick = Stick::formatted(96, cluster_sectors);
         let volume = stick.open();
         assert_eq!(volume.cluster_bytes(), u64::from(cluster_sectors) * 512);
-        assert_eq!(volume.list(&mut stick.device).unwrap(), vec![]);
+        assert_eq!(volume.list(&mut stick.device, None).unwrap(), vec![]);
         assert_eq!(
             volume.label(&mut stick.device).unwrap().as_deref(),
             Some("Ventoy")
@@ -219,7 +232,7 @@ fn an_added_file_is_listed_and_read_back_by_the_system() {
 
     let volume = stick.open();
     assert_eq!(
-        volume.list(&mut stick.device).unwrap(),
+        volume.list(&mut stick.device, None).unwrap(),
         vec![FileInfo {
             name: "ubuntu-24.04.3-desktop-amd64.iso".into(),
             size: data.len() as u64,
@@ -260,8 +273,14 @@ fn a_file_that_does_not_fit_in_one_piece_is_split_and_still_valid() {
     let rest = stick.open().free_bytes() as usize;
     let filler = pattern(rest, 3);
     stick.add("filler.iso", &filler).unwrap();
-    stick.open().delete(&mut stick.device, "a.iso").unwrap();
-    stick.open().delete(&mut stick.device, "b.iso").unwrap();
+    stick
+        .open()
+        .delete(&mut stick.device, None, "a.iso")
+        .unwrap();
+    stick
+        .open()
+        .delete(&mut stick.device, None, "b.iso")
+        .unwrap();
 
     // 105 clusters cannot fit in either hole alone.
     let c = pattern(105 * cluster, 4);
@@ -279,7 +298,10 @@ fn a_file_that_does_not_fit_in_one_piece_is_split_and_still_valid() {
     assert_system_reads(&mut stick, &[("c.iso", &c), ("filler.iso", &filler)]);
 
     // Deleting the split file gives every cluster back.
-    stick.open().delete(&mut stick.device, "c.iso").unwrap();
+    stick
+        .open()
+        .delete(&mut stick.device, None, "c.iso")
+        .unwrap();
     assert_eq!(stick.open().free_bytes(), 110 * cluster as u64);
     stick.assert_fsck_clean();
 }
@@ -292,14 +314,20 @@ fn deleting_frees_the_space_and_the_name() {
     stick.add("one.iso", &data).unwrap();
     stick.add("two.iso", &data).unwrap();
 
-    stick.open().delete(&mut stick.device, "ONE.ISO").unwrap();
+    stick
+        .open()
+        .delete(&mut stick.device, None, "ONE.ISO")
+        .unwrap();
     assert_eq!(stick.names(), vec!["two.iso".to_string()]);
     stick.assert_fsck_clean();
 
-    stick.open().delete(&mut stick.device, "two.iso").unwrap();
+    stick
+        .open()
+        .delete(&mut stick.device, None, "two.iso")
+        .unwrap();
     assert_eq!(stick.open().free_bytes(), empty);
     assert_eq!(
-        stick.open().delete(&mut stick.device, "two.iso"),
+        stick.open().delete(&mut stick.device, None, "two.iso"),
         Err(ExfatError::NotFound("two.iso".into()))
     );
     stick.add("one.iso", &data).unwrap();
@@ -318,7 +346,7 @@ fn an_interrupted_copy_leaves_the_volume_as_it_was() {
     let volume = stick.open();
     let data = pattern(1_000_000, 7);
     let allocation = volume
-        .allocate(&mut stick.device, "lost.iso", data.len() as u64)
+        .allocate(&mut stick.device, None, "lost.iso", data.len() as u64)
         .unwrap();
     stick.write_data(&volume, &allocation, &data);
 
@@ -348,14 +376,14 @@ fn unusable_requests_are_refused_with_the_reason() {
     let volume = stick.open();
     let free = volume.free_bytes();
     assert_eq!(
-        volume.allocate(&mut stick.device, "huge.iso", free + 1),
+        volume.allocate(&mut stick.device, None, "huge.iso", free + 1),
         Err(ExfatError::NoSpace {
             needed: free + 1,
             free
         })
     );
     volume
-        .allocate(&mut stick.device, "exact.iso", free)
+        .allocate(&mut stick.device, None, "exact.iso", free)
         .unwrap();
 }
 
@@ -369,7 +397,7 @@ fn a_file_larger_than_four_gibibytes_keeps_its_size_and_contents() {
     let mut stick = Stick::formatted(8 * 1024, 64);
     let volume = stick.open();
     let allocation = volume
-        .allocate(&mut stick.device, "Win11_25H2_English_x64.iso", size)
+        .allocate(&mut stick.device, None, "Win11_25H2_English_x64.iso", size)
         .unwrap();
     let extents = volume.extents(&allocation);
     assert_eq!(extents.len(), 1, "an empty volume holds it in one piece");
@@ -397,7 +425,7 @@ fn a_file_larger_than_four_gibibytes_keeps_its_size_and_contents() {
 
     let volume = stick.open();
     assert_eq!(
-        volume.list(&mut stick.device).unwrap(),
+        volume.list(&mut stick.device, None).unwrap(),
         vec![FileInfo {
             name: "Win11_25H2_English_x64.iso".into(),
             size,
@@ -444,7 +472,7 @@ fn a_file_larger_than_four_gibibytes_keeps_its_size_and_contents() {
     // Deleting it gives everything back.
     stick
         .open()
-        .delete(&mut stick.device, "win11_25h2_english_x64.ISO")
+        .delete(&mut stick.device, None, "win11_25h2_english_x64.ISO")
         .unwrap();
     let volume = stick.open();
     assert_eq!(volume.total_bytes() - volume.free_bytes(), 3 * 32 * 1024);
@@ -490,24 +518,523 @@ fn a_file_that_fills_the_volume_exactly_fits_and_one_cluster_more_is_refused() {
 }
 
 #[test]
-fn a_full_top_folder_is_reported() {
+fn a_full_top_folder_grows_and_reuses_the_entries_of_deleted_files() {
     // One-sector clusters give a top folder of 16 entries: three for the
     // volume itself, then four files of three entries each.
     let mut stick = Stick::formatted(8, 1);
+    let free = stick.open().free_bytes();
+    let system = stick.open().system_bytes();
     for index in 0..4 {
         stick
             .add(&format!("{index}.iso"), &[index as u8; 700])
             .unwrap();
     }
-    assert_eq!(
-        stick.add("4.iso", &[4; 700]),
-        Err(ExfatError::DirectoryFull)
-    );
+    assert_eq!(stick.open().free_bytes(), free - 4 * 1024);
+
+    // The fifth file needs a second cluster for the folder.
+    stick.add("4.iso", &[4; 700]).unwrap();
+    assert_eq!(stick.open().free_bytes(), free - 5 * 1024 - 512);
+    assert_eq!(stick.open().system_bytes(), system + 512);
 
     // A deleted file's entries are reused.
-    stick.open().delete(&mut stick.device, "1.iso").unwrap();
+    stick
+        .open()
+        .delete(&mut stick.device, None, "1.iso")
+        .unwrap();
     stick.add("5.iso", &[5; 700]).unwrap();
-    assert_eq!(stick.names(), ["0.iso", "5.iso", "2.iso", "3.iso"]);
+    assert_eq!(stick.names(), ["0.iso", "5.iso", "2.iso", "3.iso", "4.iso"]);
+
+    // And it keeps growing: 40 more files of three entries each.
+    for index in 6..46 {
+        stick
+            .add(&format!("{index}.iso"), &[index as u8; 300])
+            .unwrap();
+    }
+    assert_eq!(stick.names().len(), 45);
+    stick.assert_fsck_clean();
+    assert_system_reads_tree(
+        &mut stick,
+        45,
+        &[("4.iso", &[4; 700]), ("45.iso", &[45; 300])],
+    );
+}
+
+#[test]
+fn files_are_added_listed_and_deleted_inside_a_folder() {
+    let mut stick = Stick::formatted(64, 8);
+    let outside = pattern(300_000, 1);
+    stick.add("notes.pdf", &outside).unwrap();
+    stick
+        .open()
+        .create_folder(&mut stick.device, "BootPilot", NOW)
+        .unwrap();
+    let image = pattern(2_000_000, 2);
+    let other = pattern(70_000, 3);
+    stick
+        .add_in(Some("BootPilot"), "ubuntu.iso", &image)
+        .unwrap();
+    stick
+        .add_in(Some("bootpilot"), "rescue.iso", &other)
+        .unwrap();
+
+    let volume = stick.open();
+    assert_eq!(
+        volume.list(&mut stick.device, None).unwrap(),
+        vec![
+            FileInfo {
+                name: "notes.pdf".into(),
+                size: 300_000,
+                is_directory: false
+            },
+            FileInfo {
+                name: "BootPilot".into(),
+                size: 4096,
+                is_directory: true
+            }
+        ]
+    );
+    assert_eq!(
+        stick.names_in(Some("BootPilot")),
+        ["ubuntu.iso", "rescue.iso"]
+    );
+    assert_eq!(
+        volume
+            .find(&mut stick.device, Some("BootPilot"), "RESCUE.ISO")
+            .unwrap()
+            .map(|file| file.size),
+        Some(70_000)
+    );
+    assert_eq!(volume.find(&mut stick.device, None, "ubuntu.iso"), Ok(None));
+    stick.assert_fsck_clean();
+    assert_system_reads_tree(
+        &mut stick,
+        2,
+        &[
+            ("notes.pdf", &outside),
+            ("BootPilot/ubuntu.iso", &image),
+            ("BootPilot/rescue.iso", &other),
+        ],
+    );
+
+    // The same name may exist in the top folder and in the folder, and
+    // each call sees only the folder it names.
+    assert_eq!(
+        stick.add_in(Some("BootPilot"), "Ubuntu.ISO", &[1; 10]),
+        Err(ExfatError::NameExists("Ubuntu.ISO".into()))
+    );
+    stick.add("ubuntu.iso", &[9; 5000]).unwrap();
+    let mut volume = stick.open();
+    assert_eq!(
+        volume.delete(&mut stick.device, Some("BootPilot"), "notes.pdf"),
+        Err(ExfatError::NotFound("notes.pdf".into()))
+    );
+    volume
+        .delete(&mut stick.device, Some("BootPilot"), "ubuntu.iso")
+        .unwrap();
+    assert_eq!(stick.names(), ["notes.pdf", "BootPilot", "ubuntu.iso"]);
+    assert_eq!(stick.names_in(Some("BootPilot")), ["rescue.iso"]);
+    stick.assert_fsck_clean();
+    assert_system_reads_tree(
+        &mut stick,
+        3,
+        &[
+            ("notes.pdf", &outside),
+            ("ubuntu.iso", &[9; 5000]),
+            ("BootPilot/rescue.iso", &other),
+        ],
+    );
+}
+
+#[test]
+fn folders_and_files_are_not_taken_for_each_other() {
+    let mut stick = Stick::formatted(8, 8);
+    stick.add("plain.txt", &[1; 100]).unwrap();
+    let mut volume = stick.open();
+    volume
+        .create_folder(&mut stick.device, "Folder", NOW)
+        .unwrap();
+
+    assert_eq!(
+        volume.create_folder(&mut stick.device, "FOLDER", NOW),
+        Err(ExfatError::NameExists("FOLDER".into()))
+    );
+    assert_eq!(
+        volume.create_folder(&mut stick.device, "plain.txt", NOW),
+        Err(ExfatError::NameExists("plain.txt".into()))
+    );
+    assert_eq!(
+        volume.create_folder(&mut stick.device, "a/b", NOW),
+        Err(ExfatError::NameInvalid("a/b".into()))
+    );
+    assert_eq!(
+        volume.list(&mut stick.device, Some("plain.txt")),
+        Err(ExfatError::NotAFolder("plain.txt".into()))
+    );
+    assert_eq!(
+        volume.list(&mut stick.device, Some("Missing")),
+        Err(ExfatError::NotFound("Missing".into()))
+    );
+    assert_eq!(
+        volume.delete(&mut stick.device, None, "Folder"),
+        Err(ExfatError::NotAFile("Folder".into()))
+    );
+    assert_eq!(
+        volume.read_file(&mut stick.device, None, "Folder", 1000),
+        Err(ExfatError::NotAFile("Folder".into()))
+    );
+    assert_eq!(
+        volume.write_file(&mut stick.device, None, "Folder", b"x", NOW),
+        Err(ExfatError::NotAFile("Folder".into()))
+    );
+    assert_eq!(
+        volume.move_into(&mut stick.device, "Folder", "Folder"),
+        Err(ExfatError::NotAFile("Folder".into()))
+    );
+    assert_eq!(
+        volume.move_into(&mut stick.device, "plain.txt", "plain.txt"),
+        Err(ExfatError::NotAFolder("plain.txt".into()))
+    );
+    assert_eq!(stick.names(), ["plain.txt", "Folder"]);
+    stick.assert_fsck_clean();
+}
+
+#[test]
+fn a_folder_grows_in_place_or_through_the_fat() {
+    // One-sector clusters: a folder holds 16 entries, five files of three.
+    let mut stick = Stick::formatted(8, 1);
+    stick
+        .open()
+        .create_folder(&mut stick.device, "Images", NOW)
+        .unwrap();
+    // Each file's cluster follows the folder's, so the folder's second
+    // cluster cannot: from then on the FAT holds the folder together.
+    let files: Vec<(String, Vec<u8>)> = (0..17u8)
+        .map(|index| (format!("Images/{index}.iso"), vec![index; 400]))
+        .collect();
+    for (path, data) in &files {
+        stick
+            .add_in(Some("Images"), path.trim_start_matches("Images/"), data)
+            .unwrap();
+    }
+    assert_eq!(stick.names_in(Some("Images")).len(), 17);
+    let volume = stick.open();
+    assert_eq!(
+        volume.find(&mut stick.device, None, "Images").unwrap(),
+        Some(FileInfo {
+            name: "Images".into(),
+            size: 4 * 512,
+            is_directory: true
+        })
+    );
+    stick.assert_fsck_clean();
+    let expected: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(path, data)| (path.as_str(), data.as_slice()))
+        .collect();
+    assert_system_reads_tree(&mut stick, 1, &expected);
+
+    // A folder made after the files, filled by moving them into it, finds
+    // the next cluster free and stays in one piece.
+    let mut stick = Stick::formatted(8, 1);
+    for index in 0..4u8 {
+        stick.add(&format!("{index}.iso"), &[index; 400]).unwrap();
+    }
+    let mut volume = stick.open();
+    volume
+        .create_folder(&mut stick.device, "Images", NOW)
+        .unwrap();
+    for index in 0..4u8 {
+        stick
+            .add_in(Some("Images"), &format!("in{index}.iso"), &[index; 100])
+            .unwrap();
+    }
+    stick
+        .open()
+        .delete(&mut stick.device, Some("Images"), "in0.iso")
+        .unwrap();
+    // The folder is full again after one move; its neighbour is the
+    // cluster the deleted file gave back.
+    for index in 0..4u8 {
+        stick
+            .open()
+            .move_into(&mut stick.device, &format!("{index}.iso"), "Images")
+            .unwrap();
+    }
+    assert_eq!(stick.names(), ["Images"]);
+    assert_eq!(stick.names_in(Some("Images")).len(), 7);
+    stick.assert_fsck_clean();
+    assert_system_reads_tree(
+        &mut stick,
+        1,
+        &[("Images/3.iso", &[3; 400]), ("Images/in3.iso", &[3; 100])],
+    );
+}
+
+#[test]
+fn a_small_file_is_written_read_and_replaced() {
+    let mut stick = Stick::formatted(8, 8);
+    let mut volume = stick.open();
+    volume
+        .create_folder(&mut stick.device, "ventoy", NOW)
+        .unwrap();
+    let free = volume.free_bytes();
+
+    let first = br#"{ "control": [] }"#.to_vec();
+    volume
+        .write_file(
+            &mut stick.device,
+            Some("ventoy"),
+            "ventoy.json",
+            &first,
+            NOW,
+        )
+        .unwrap();
+    assert_eq!(
+        volume.read_file(&mut stick.device, Some("ventoy"), "ventoy.json", 1 << 20),
+        Ok(first.clone())
+    );
+    assert_eq!(volume.free_bytes(), free - 4096);
+    stick.assert_fsck_clean();
+
+    // Longer than a cluster, then short again: the space of the old
+    // contents comes back each time.
+    let long = pattern(9000, 5);
+    let mut volume = stick.open();
+    volume
+        .write_file(&mut stick.device, Some("ventoy"), "VENTOY.JSON", &long, NOW)
+        .unwrap();
+    assert_eq!(volume.free_bytes(), free - 3 * 4096);
+    assert_eq!(stick.names_in(Some("ventoy")), ["VENTOY.JSON"]);
+    stick.assert_fsck_clean();
+    assert_system_reads_tree(&mut stick, 1, &[("ventoy/ventoy.json", &long)]);
+
+    let mut volume = stick.open();
+    volume
+        .write_file(
+            &mut stick.device,
+            Some("ventoy"),
+            "ventoy.json",
+            &first,
+            NOW,
+        )
+        .unwrap();
+    assert_eq!(volume.free_bytes(), free - 4096);
+    assert_eq!(stick.open().free_bytes(), free - 4096);
+    assert_eq!(
+        volume.read_file(&mut stick.device, Some("ventoy"), "ventoy.json", 1 << 20),
+        Ok(first.clone())
+    );
+    assert_eq!(
+        volume.read_file(&mut stick.device, Some("ventoy"), "ventoy.json", 5),
+        Err(ExfatError::TooLarge {
+            name: "ventoy.json".into(),
+            size: first.len() as u64,
+            limit: 5
+        })
+    );
+    assert_eq!(
+        volume.write_file(&mut stick.device, Some("ventoy"), "ventoy.json", &[], NOW),
+        Err(ExfatError::EmptyFile)
+    );
+    stick.assert_fsck_clean();
+    assert_system_reads_tree(&mut stick, 1, &[("ventoy/ventoy.json", &first)]);
+}
+
+#[test]
+fn a_file_in_pieces_is_read_and_replaced_through_the_fat() {
+    // Free space in pieces of one cluster: a hole between files that stay.
+    let mut stick = Stick::formatted(8, 8);
+    for index in 0..6u8 {
+        stick.add(&format!("{index}.bin"), &[index; 4096]).unwrap();
+    }
+    let mut volume = stick.open();
+    for name in ["0.bin", "2.bin", "4.bin"] {
+        volume.delete(&mut stick.device, None, name).unwrap();
+    }
+    let free = volume.free_bytes();
+    // Fill everything after the files, so only the holes are left.
+    let tail = free - 3 * 4096;
+    let allocation = volume
+        .allocate(&mut stick.device, None, "tail.bin", tail)
+        .unwrap();
+    volume.commit(&mut stick.device, &allocation, NOW).unwrap();
+
+    let data = pattern(10_000, 9);
+    volume
+        .write_file(&mut stick.device, None, "pieces.json", &data, NOW)
+        .unwrap();
+    assert_eq!(volume.free_bytes(), 0);
+    assert_eq!(
+        volume.read_file(&mut stick.device, None, "pieces.json", 1 << 20),
+        Ok(data.clone())
+    );
+    assert_eq!(
+        volume.write_file(&mut stick.device, None, "pieces.json", &[1; 10], NOW),
+        Err(ExfatError::NoSpace {
+            needed: 10,
+            free: 0
+        })
+    );
+    stick.assert_fsck_clean();
+
+    volume.delete(&mut stick.device, None, "tail.bin").unwrap();
+    volume
+        .write_file(&mut stick.device, None, "pieces.json", &[7; 5000], NOW)
+        .unwrap();
+    assert_eq!(volume.free_bytes(), free - 2 * 4096);
+    stick.assert_fsck_clean();
+    assert_system_reads_tree(
+        &mut stick,
+        4,
+        &[("pieces.json", &[7; 5000]), ("1.bin", &[1; 4096])],
+    );
+}
+
+#[test]
+fn moving_a_file_into_a_folder_moves_only_its_entries() {
+    let mut stick = Stick::formatted(64, 8);
+    let whole = pattern(3_000_000, 4);
+    stick.add("big.iso", &whole).unwrap();
+    stick.add("stays.txt", &[2; 50]).unwrap();
+    let mut volume = stick.open();
+    volume
+        .create_folder(&mut stick.device, "BootPilot", NOW)
+        .unwrap();
+    stick
+        .add_in(Some("BootPilot"), "taken.iso", &[3; 50])
+        .unwrap();
+    stick.add("taken.iso", &[4; 50]).unwrap();
+
+    let mut volume = stick.open();
+    let free = volume.free_bytes();
+    let heap = {
+        let boot = stick.sectors(0, 1);
+        u64::from(u32::from_le_bytes(boot[88..92].try_into().unwrap()))
+    };
+    let data_before = stick.sectors(heap, stick.region.sectors - heap);
+    volume
+        .move_into(&mut stick.device, "BIG.iso", "BootPilot")
+        .unwrap();
+    assert_eq!(
+        volume.move_into(&mut stick.device, "taken.iso", "BootPilot"),
+        Err(ExfatError::NameExists("taken.iso".into()))
+    );
+    assert_eq!(
+        volume.move_into(&mut stick.device, "gone.iso", "BootPilot"),
+        Err(ExfatError::NotFound("gone.iso".into()))
+    );
+    assert_eq!(
+        volume.move_into(&mut stick.device, "stays.txt", "Nowhere"),
+        Err(ExfatError::NotFound("Nowhere".into()))
+    );
+
+    assert_eq!(volume.free_bytes(), free);
+    assert_eq!(stick.names(), ["stays.txt", "BootPilot", "taken.iso"]);
+    assert_eq!(stick.names_in(Some("BootPilot")), ["taken.iso", "big.iso"]);
+    // Nothing but folder entries changed: two sectors at most differ.
+    let data_after = stick.sectors(heap, stick.region.sectors - heap);
+    let changed = data_before
+        .chunks(SECTOR)
+        .zip(data_after.chunks(SECTOR))
+        .filter(|(before, after)| before != after)
+        .count();
+    assert_eq!(changed, 2);
+    stick.assert_fsck_clean();
+    assert_system_reads_tree(
+        &mut stick,
+        3,
+        &[
+            ("BootPilot/big.iso", &whole),
+            ("BootPilot/taken.iso", &[3; 50]),
+            ("taken.iso", &[4; 50]),
+            ("stays.txt", &[2; 50]),
+        ],
+    );
+}
+
+#[test]
+fn work_in_one_folder_leaves_everything_else_on_the_volume_as_it_was() {
+    let mut stick = Stick::formatted(64, 8);
+    stick.add("holiday.jpg", &pattern(500_000, 11)).unwrap();
+    stick
+        .open()
+        .create_folder(&mut stick.device, "Documents", NOW)
+        .unwrap();
+    stick
+        .add_in(Some("Documents"), "thesis.odt", &pattern(900_000, 12))
+        .unwrap();
+    stick.add("old.iso", &pattern(1_000_000, 13)).unwrap();
+    stick
+        .open()
+        .delete(&mut stick.device, None, "old.iso")
+        .unwrap();
+    stick.add("taxes.ods", &pattern(40_000, 14)).unwrap();
+    let mut volume = stick.open();
+    volume
+        .create_folder(&mut stick.device, "BootPilot", NOW)
+        .unwrap();
+
+    // The clusters in use before, and those of the images folder.
+    let boot = stick.sectors(0, 1);
+    let field = |offset: usize| {
+        u64::from(u32::from_le_bytes(
+            boot[offset..offset + 4].try_into().unwrap(),
+        ))
+    };
+    let (heap, clusters) = (field(88), field(92));
+    let bitmap = stick.sectors(heap, 8);
+    let used_before: Vec<bool> = (0..clusters as usize)
+        .map(|index| bitmap[index / 8] & (1 << (index % 8)) != 0)
+        .collect();
+    let folder_cluster = {
+        let root = stick.sectors(heap + field(96).saturating_sub(2) * 8, 8);
+        let entry = root
+            .chunks(ENTRY_LEN)
+            .position(|entry| entry[0] == ENTRY_NAME && entry[2] == b'B' && entry[4] == b'o')
+            .unwrap();
+        let stream = &root[(entry - 1) * ENTRY_LEN..entry * ENTRY_LEN];
+        u32::from_le_bytes(stream[20..24].try_into().unwrap()) as usize - 2
+    };
+    let before = stick.sectors(0, stick.region.sectors);
+
+    // An image is added to the folder and deleted again.
+    let image = pattern(3_000_000, 15);
+    stick
+        .add_in(Some("BootPilot"), "ubuntu.iso", &image)
+        .unwrap();
+    let with_image = stick.sectors(0, stick.region.sectors);
+    stick
+        .open()
+        .delete(&mut stick.device, Some("BootPilot"), "ubuntu.iso")
+        .unwrap();
+    let after = stick.sectors(0, stick.region.sectors);
+
+    let outside = |sector: usize| {
+        let Some(in_heap) = sector.checked_sub(heap as usize) else {
+            return true;
+        };
+        let cluster = in_heap / 8;
+        cluster >= clusters as usize || (used_before[cluster] && cluster != folder_cluster)
+    };
+    // After the add, only the FAT and the allocation bitmap may differ
+    // outside the folder and the space that was free.
+    let fat = field(80) as usize..heap as usize;
+    for (sector, (old, new)) in before
+        .chunks(SECTOR)
+        .zip(with_image.chunks(SECTOR))
+        .enumerate()
+    {
+        let is_bitmap = (heap as usize..heap as usize + 8).contains(&sector);
+        if outside(sector) && !fat.contains(&sector) && !is_bitmap {
+            assert!(old == new, "adding changed sector {sector}");
+        }
+    }
+    // After the delete nothing at all differs there.
+    for (sector, (old, new)) in before.chunks(SECTOR).zip(after.chunks(SECTOR)).enumerate() {
+        if outside(sector) {
+            assert!(old == new, "adding and deleting changed sector {sector}");
+        }
+    }
     stick.assert_fsck_clean();
 }
 
@@ -592,6 +1119,23 @@ impl Damaged {
     fn new() -> Self {
         let mut stick = Stick::formatted(8, 8);
         stick.add("victim.iso", &[0x5A; 10_000]).unwrap();
+        Self::of(stick)
+    }
+
+    /// A volume whose first entry is a folder with one image in it.
+    fn with_folder() -> Self {
+        let mut stick = Stick::formatted(8, 8);
+        stick
+            .open()
+            .create_folder(&mut stick.device, "BootPilot", NOW)
+            .unwrap();
+        stick
+            .add_in(Some("BootPilot"), "victim.iso", &[0x5A; 10_000])
+            .unwrap();
+        Self::of(stick)
+    }
+
+    fn of(mut stick: Stick) -> Self {
         let boot = stick.sectors(0, 1);
         let field =
             |offset: usize| u32::from_le_bytes(boot[offset..offset + 4].try_into().unwrap());
@@ -656,7 +1200,7 @@ impl Damaged {
     fn assert_delete_refused(&mut self) {
         let before = self.stick.sectors(0, self.stick.region.sectors);
         let mut volume = self.stick.open();
-        let result = volume.delete(&mut self.stick.device, "victim.iso");
+        let result = volume.delete(&mut self.stick.device, None, "victim.iso");
         assert!(matches!(result, Err(ExfatError::Corrupt(_))), "{result:?}");
         assert!(
             before == self.stick.sectors(0, self.stick.region.sectors),
@@ -688,7 +1232,7 @@ fn a_size_at_the_top_of_the_range_is_refused_for_lack_of_space() {
     let volume = stick.open();
     for size in [u64::MAX, u64::MAX - 4095, 1 << 63] {
         assert!(matches!(
-            volume.allocate(&mut stick.device, "huge.iso", size),
+            volume.allocate(&mut stick.device, None, "huge.iso", size),
             Err(ExfatError::NoSpace { .. })
         ));
     }
@@ -871,4 +1415,129 @@ fn a_volume_never_writes_outside_its_partition() {
         "{:?}",
         opened.err()
     );
+}
+
+#[test]
+fn a_folder_recorded_with_impossible_clusters_is_not_opened_or_written_to() {
+    // Each change gets the top folder's cluster and the folder's stream entry.
+    type Change = fn(u32, &mut [u8]);
+    let changes: [(&str, Change); 6] = [
+        ("no size", |_, stream| {
+            stream[8..16].fill(0);
+            stream[24..32].fill(0);
+        }),
+        ("a size that is no whole number of clusters", |_, stream| {
+            stream[24..32].copy_from_slice(&5000u64.to_le_bytes());
+        }),
+        ("the top folder's cluster", |root_cluster, stream| {
+            stream[20..24].copy_from_slice(&root_cluster.to_le_bytes());
+        }),
+        ("a cluster past the end", |_, stream| {
+            stream[20..24].copy_from_slice(&0x00FF_FFFFu32.to_le_bytes());
+        }),
+        ("clusters that are free", |_, stream| {
+            stream[20..24].copy_from_slice(&900u32.to_le_bytes());
+        }),
+        ("more than is ever read", |_, stream| {
+            stream[24..32].copy_from_slice(&(64u64 << 20).to_le_bytes());
+        }),
+    ];
+    for (what, change) in changes {
+        let mut damaged = Damaged::with_folder();
+        let root_cluster = damaged.root_cluster;
+        damaged.edit_file(|stream| change(root_cluster, stream));
+        let before = damaged.stick.sectors(0, damaged.stick.region.sectors);
+
+        let mut volume = damaged.stick.open();
+        let device = &mut damaged.stick.device;
+        let folder = Some("BootPilot");
+        let refused = |result: Result<(), ExfatError>| {
+            assert!(
+                matches!(
+                    result,
+                    Err(ExfatError::Corrupt(_) | ExfatError::TooLarge { .. })
+                ),
+                "a folder with {what}: {result:?}"
+            );
+        };
+        refused(volume.list(device, folder).map(drop));
+        refused(volume.allocate(device, folder, "new.iso", 100).map(drop));
+        refused(volume.delete(device, folder, "victim.iso"));
+        refused(volume.write_file(device, folder, "ventoy.json", b"{}", NOW));
+        refused(
+            volume
+                .read_file(device, folder, "victim.iso", 1 << 20)
+                .map(drop),
+        );
+        assert!(
+            before == damaged.stick.sectors(0, damaged.stick.region.sectors),
+            "a folder with {what} was written to"
+        );
+    }
+}
+
+#[test]
+fn a_small_file_recorded_with_impossible_clusters_is_not_read_or_replaced() {
+    let mut damaged = Damaged::new();
+    let root_cluster = damaged.root_cluster;
+    damaged.edit_file(|stream| stream[20..24].copy_from_slice(&root_cluster.to_le_bytes()));
+    let before = damaged.stick.sectors(0, damaged.stick.region.sectors);
+    let mut volume = damaged.stick.open();
+    let device = &mut damaged.stick.device;
+    assert!(matches!(
+        volume.read_file(device, None, "victim.iso", 1 << 20),
+        Err(ExfatError::Corrupt(_))
+    ));
+    assert!(matches!(
+        volume.write_file(device, None, "victim.iso", b"new", NOW),
+        Err(ExfatError::Corrupt(_))
+    ));
+    assert!(before == damaged.stick.sectors(0, damaged.stick.region.sectors));
+
+    // A file that says less of it was written than it is long reads as
+    // zeros from there on.
+    let mut damaged = Damaged::new();
+    damaged.edit_file(|stream| stream[8..16].copy_from_slice(&100u64.to_le_bytes()));
+    let volume = damaged.stick.open();
+    let data = volume
+        .read_file(&mut damaged.stick.device, None, "victim.iso", 1 << 20)
+        .unwrap();
+    assert_eq!(data.len(), 10_000);
+    assert!(data[..100].iter().all(|&byte| byte == 0x5A));
+    assert!(data[100..].iter().all(|&byte| byte == 0));
+}
+
+#[test]
+fn a_file_whose_entries_reach_into_the_next_file_is_refused() {
+    // The first file's entry count is raised by three, so that its entries
+    // seem to include the three of the file after it.
+    let mut damaged = Damaged::new();
+    damaged.stick.add("next.iso", &[7; 5000]).unwrap();
+    damaged.edit_root(|root| {
+        let file = root
+            .chunks(ENTRY_LEN)
+            .position(|entry| entry[0] == ENTRY_FILE)
+            .unwrap();
+        root[file * ENTRY_LEN + 1] += 3;
+        // The checksum over all six entries, as someone building such a
+        // volume on purpose would store it.
+        let sum = entry_set_checksum(&root[file * ENTRY_LEN..(file + 6) * ENTRY_LEN]);
+        root[file * ENTRY_LEN + 2..file * ENTRY_LEN + 4].copy_from_slice(&sum.to_le_bytes());
+    });
+    let before = damaged.stick.sectors(0, damaged.stick.region.sectors);
+    let mut volume = damaged.stick.open();
+    let device = &mut damaged.stick.device;
+    assert!(matches!(
+        volume.list(device, None),
+        Err(ExfatError::Corrupt(_))
+    ));
+    assert!(matches!(
+        volume.delete(device, None, "victim.iso"),
+        Err(ExfatError::Corrupt(_))
+    ));
+    assert!(matches!(
+        volume.write_file(device, None, "victim.iso", b"new", NOW),
+        Err(ExfatError::Corrupt(_))
+    ));
+    assert!(before == damaged.stick.sectors(0, damaged.stick.region.sectors));
 }

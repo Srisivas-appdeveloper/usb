@@ -55,12 +55,20 @@ Future<String> startPlan({
   ventoyArchiveFd: ventoyArchiveFd,
 );
 
-/// Deletes an image from the multiboot drive behind `usb_fd` and returns
-/// what is left on it.
+/// Deletes an image from the images folder of the multiboot drive behind
+/// `usb_fd` and returns what is left on it. Nothing outside that folder
+/// can be deleted this way.
 Future<Library> deleteLibraryImage({
   required int usbFd,
   required String name,
 }) => RustLib.instance.api.crateApiDeleteLibraryImage(usbFd: usbFd, name: name);
+
+/// Moves the images in the top folder of the multiboot drive behind
+/// `usb_fd` into its images folder, and limits the boot menu to that
+/// folder. The files are renamed, not copied, and nothing else on the
+/// drive changes. Only ever called because the user asked for it.
+Future<Library> moveLibraryImages({required int usbFd}) =>
+    RustLib.instance.api.crateApiMoveLibraryImages(usbFd: usbFd);
 
 /// The Ventoy release multiboot drives are set up with.
 VentoyRelease ventoyRelease() => RustLib.instance.api.crateApiVentoyRelease();
@@ -662,29 +670,78 @@ class LaptopHit {
           sources == other.sources;
 }
 
-/// The images on a multiboot drive and the room left for more.
+/// The images on a multiboot drive and how its space is used.
 class Library {
+  /// The name of the folder that holds the images.
+  final String folder;
+
+  /// The images in that folder: the ones the app adds to and deletes.
   final List<LibraryItem> images;
+
+  /// Images outside the folder, in the drive's top folder. They are
+  /// never changed except by `move_library_images`.
+  final List<LibraryItem> loose;
+
+  /// What to tell the user about the images outside the folder; `None`
+  /// when there are none.
+  final String? looseNotice;
+
+  /// Why Ventoy's settings file on the drive cannot be changed, if it
+  /// cannot; no image can be added until that is put right.
+  final String? settingsProblem;
+
+  /// Space taken by the images in the folder.
+  final PlatformInt64 imagesBytes;
+
+  /// Space taken by other files: the user's own, and images outside
+  /// the folder.
+  final PlatformInt64 otherBytes;
   final PlatformInt64 freeBytes;
+
+  /// The largest image that can still be added.
+  final PlatformInt64 roomBytes;
   final PlatformInt64 totalBytes;
 
   const Library({
+    required this.folder,
     required this.images,
+    required this.loose,
+    this.looseNotice,
+    this.settingsProblem,
+    required this.imagesBytes,
+    required this.otherBytes,
     required this.freeBytes,
+    required this.roomBytes,
     required this.totalBytes,
   });
 
   @override
   int get hashCode =>
-      images.hashCode ^ freeBytes.hashCode ^ totalBytes.hashCode;
+      folder.hashCode ^
+      images.hashCode ^
+      loose.hashCode ^
+      looseNotice.hashCode ^
+      settingsProblem.hashCode ^
+      imagesBytes.hashCode ^
+      otherBytes.hashCode ^
+      freeBytes.hashCode ^
+      roomBytes.hashCode ^
+      totalBytes.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is Library &&
           runtimeType == other.runtimeType &&
+          folder == other.folder &&
           images == other.images &&
+          loose == other.loose &&
+          looseNotice == other.looseNotice &&
+          settingsProblem == other.settingsProblem &&
+          imagesBytes == other.imagesBytes &&
+          otherBytes == other.otherBytes &&
           freeBytes == other.freeBytes &&
+          roomBytes == other.roomBytes &&
           totalBytes == other.totalBytes;
 }
 
@@ -736,9 +793,11 @@ class PlanDrive {
   final PlatformInt64 capacityBytes;
 
   /// Set when the drive is a multiboot drive whose images can be
-  /// managed: how many it holds and the room left.
+  /// managed: how many its images folder holds, how many lie outside
+  /// it, and the largest image that can still be added.
   final int? multibootImages;
-  final PlatformInt64? multibootFreeBytes;
+  final int multibootLooseImages;
+  final PlatformInt64? multibootRoomBytes;
 
   /// Whether it is a multiboot drive whose images cannot be managed.
   final bool multibootUnmanaged;
@@ -747,7 +806,8 @@ class PlanDrive {
     required this.name,
     required this.capacityBytes,
     this.multibootImages,
-    this.multibootFreeBytes,
+    required this.multibootLooseImages,
+    this.multibootRoomBytes,
     required this.multibootUnmanaged,
   });
 
@@ -756,7 +816,8 @@ class PlanDrive {
       name.hashCode ^
       capacityBytes.hashCode ^
       multibootImages.hashCode ^
-      multibootFreeBytes.hashCode ^
+      multibootLooseImages.hashCode ^
+      multibootRoomBytes.hashCode ^
       multibootUnmanaged.hashCode;
 
   @override
@@ -767,7 +828,8 @@ class PlanDrive {
           name == other.name &&
           capacityBytes == other.capacityBytes &&
           multibootImages == other.multibootImages &&
-          multibootFreeBytes == other.multibootFreeBytes &&
+          multibootLooseImages == other.multibootLooseImages &&
+          multibootRoomBytes == other.multibootRoomBytes &&
           multibootUnmanaged == other.multibootUnmanaged;
 }
 

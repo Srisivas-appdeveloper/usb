@@ -22,6 +22,17 @@ Milestones M1 to M5 of the spec are implemented:
   deleted, without reformatting. Ventoy is not part of this repository or
   the app: the app downloads the official release archive, or the user
   supplies it, and the core checks its SHA-256 before using it.
+
+  The images live in one folder, `/BootPilot`, and `ventoy/ventoy.json`
+  tells Ventoy to search only that folder (`VTOY_DEFAULT_SEARCH_ROOT`), so
+  the rest of the drive is free for the user's own files. Setting a drive
+  up still erases it; files are copied on afterwards. The app lists, adds
+  and deletes only inside that folder. A drive whose images lie in its top
+  folder, as Ventoy's own installer and earlier versions of this app leave
+  them, is shown as it is, with the offer to move them into the folder by
+  renaming them. An existing `ventoy.json` keeps all its other settings; one
+  that cannot be read, or not be written back exactly, is refused and never
+  overwritten.
 - **M4** — download images in the app. A bundled catalog
   (`data/catalog.json`) pins the SHA-256 of every file. Downloads run in
   four parallel ranges, continue after the network drops or the app is
@@ -43,13 +54,21 @@ What is tested, and how:
 
 - On a desktop, against sparse files: the SCSI layer, the flash jobs, the
   exFAT formatter and driver (every volume is also examined by the system's
-  exFAT checker), and the Ventoy layout.
+  exFAT checker), and the Ventoy layout. For the images folder: that after
+  an image was added and deleted, no sector outside the folder and the
+  space that was free differs, and that every job leaves the user's files
+  with the contents they had.
 - In CI, in virtual machines: the app in an Android VM writes a virtual USB
   drive, raw and as a multiboot drive, and the result is booted in a
   virtual PC in BIOS and UEFI mode.
 - In CI, with Linux's exFAT checker and driver as the judge: an image
   larger than 4 GiB, an image split across gaps, a drive filled to the last
-  cluster, and drives made by Ventoy's own installer.
+  cluster, and drives made by Ventoy's own installer. A drive that also
+  holds files and folders written by Linux must show every one of them
+  with the same name, size, time and SHA-256 after images were added and
+  deleted. A drive with a bootable image outside the images folder must
+  start the one inside it, in BIOS and UEFI mode; without the setting, as
+  a control, it starts the other.
 - On a desktop, against a local server that drops connections, changes
   files and refuses requests: the downloader.
 - In CI, in the Android VM over its real network: the app downloads a
@@ -75,15 +94,17 @@ release yet. The catalog is the one bundled with the app; it is
 not refreshed over the network. Multiboot drives are made
 in MBR style only. A Ventoy drive made elsewhere in GPT style is recognised
 and reported as not supported yet: its images cannot be listed, added to or
-deleted, and it is only erased through the confirm-wipe screen.
+deleted, and it is only erased through the confirm-wipe screen. Only the
+images folder itself is managed: images in folders inside it are started
+by Ventoy but not listed by the app.
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
 | `core/crates/usbio` | `BlockDevice` trait, SCSI over USB Bulk-Only Transport, the `nusb` transport, the device safety rules |
-| `core/crates/disk` | MBR partition tables, exFAT (format, list, add, delete), and the sparse-file block device used by tests |
-| `core/crates/ventoy` | Ventoy release archive reader, drive layout, image library |
+| `core/crates/disk` | MBR partition tables, exFAT (format; list, add, delete and move in the top folder and the folders in it), and the sparse-file block device used by tests |
+| `core/crates/ventoy` | Ventoy release archive reader, drive layout, the images folder, the one setting in `ventoy.json` |
 | `core/crates/download` | Resumable HTTP downloads in parallel ranges, SHA-256 verification, the downloads folder |
 | `core/crates/catalog` | The bundled catalog and its rules, including which captured links are accepted |
 | `data/catalog.json` | The catalog: names, addresses, sizes and SHA-256 values |
@@ -114,6 +135,10 @@ deleted, and it is only erased through the confirm-wipe screen.
 - A drive is untrusted input. The exFAT driver checks what a volume says
   about itself before acting on it, and refuses any write of its own that
   would land outside the partition it was given.
+- On a multiboot drive, images are listed, added and deleted only in the
+  `/BootPilot` folder. Outside it the core writes one thing, the search
+  folder in `ventoy/ventoy.json`, and moves images from the top folder into
+  the images folder only when the user asks for it.
 - A job starts only from a plan the core has validated: the image must be a
   catalog entry or a file chosen on the phone, written in a way the catalog
   allows, and it must fit the drive. A plan cannot name a drive; one that

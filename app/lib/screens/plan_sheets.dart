@@ -4,6 +4,7 @@ import '../format.dart';
 import '../plan/plan_sentence.dart';
 import '../state/app_scope.dart';
 import '../theme.dart';
+import '../widgets/drive_space.dart';
 import '../widgets/notice.dart';
 import 'catalog_screen.dart';
 import 'wizard_screen.dart';
@@ -133,6 +134,9 @@ class _DriveSheet extends StatelessWidget {
     return ListenableBuilder(
       listenable: devices,
       builder: (context, _) {
+        final library = devices.writableDevice == null
+            ? null
+            : devices.report?.multiboot;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -193,6 +197,18 @@ class _DriveSheet extends StatelessWidget {
                 ),
               ),
             ],
+            if (library != null) ...[
+              const SizedBox(height: 20),
+              Semantics(
+                header: true,
+                child: Text(
+                  'Space on the chosen drive',
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
+              const SizedBox(height: 12),
+              DriveSpace(library: library),
+            ],
             const SizedBox(height: 16),
             OutlinedButton.icon(
               onPressed: devices.refresh,
@@ -214,9 +230,10 @@ class _ModeSheet extends StatelessWidget {
         'The image is written over the whole drive, which then boots that '
         'one system. For Linux installers and other hybrid images.',
     PlanMode.multiboot:
-        'The drive is set up once with Ventoy. Images are then copied onto '
-        'it as files, and you pick one when the computer starts. Needed '
-        'for Windows ISOs.',
+        'The drive is erased and set up once with Ventoy. Images then go '
+        'into one folder on it as files, and you pick one when the '
+        'computer starts. The rest of the drive is free for your own '
+        'files, copied on afterwards. Needed for Windows ISOs.',
   };
 
   @override

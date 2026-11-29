@@ -192,9 +192,15 @@ pub const DATA: Region = Region {
 /// The names of the files on the undamaged volume.
 pub const FILES: [&str; 3] = ["a.iso", "c.iso", "d.iso"];
 
-fn fill(drive: &mut Drive, volume: &mut Volume, name: &str, bytes: u64) {
+/// The folders on the undamaged volume: the images folder with one image
+/// in it, and Ventoy's settings folder with a settings file.
+pub const FOLDERS: [&str; 2] = ["BootPilot", "ventoy"];
+pub const FILE_IN_FOLDER: &str = "f.iso";
+pub const SETTINGS_FILE: &str = "ventoy.json";
+
+fn fill(drive: &mut Drive, volume: &mut Volume, folder: Option<&str>, name: &str, bytes: u64) {
     let allocation = volume
-        .allocate(drive, name, bytes)
+        .allocate(drive, folder, name, bytes)
         .expect("room for the file");
     for extent in volume.extents(&allocation) {
         let data = vec![name.as_bytes()[0]; extent.sectors as usize * SECTOR];
@@ -219,16 +225,34 @@ fn make_volume(drive: &mut Drive) {
     )
     .expect("format");
     let mut volume = Volume::open(drive, DATA).expect("open");
-    fill(drive, &mut volume, "a.iso", 40_000);
-    fill(drive, &mut volume, "b.iso", 20_000);
-    fill(drive, &mut volume, "e.iso", 300_000);
+    fill(drive, &mut volume, None, "a.iso", 40_000);
+    fill(drive, &mut volume, None, "b.iso", 20_000);
+    fill(drive, &mut volume, None, "e.iso", 300_000);
     let free = volume.free_bytes();
-    fill(drive, &mut volume, "c.iso", free - 16_384);
-    volume.delete(drive, "b.iso").expect("delete");
+    fill(drive, &mut volume, None, "c.iso", free - 16_384);
+    volume.delete(drive, None, "b.iso").expect("delete");
     // Fits neither in the gap b.iso left nor after c.iso: two pieces.
-    fill(drive, &mut volume, "d.iso", 30_000);
+    fill(drive, &mut volume, None, "d.iso", 30_000);
     // Room for the files the targets add.
-    volume.delete(drive, "e.iso").expect("delete");
+    volume.delete(drive, None, "e.iso").expect("delete");
+
+    // The folders come last, so that the entries of the files above stay
+    // where the seed inputs expect them.
+    for folder in FOLDERS {
+        volume
+            .create_folder(drive, folder, 1_795_861_231)
+            .expect("folder");
+    }
+    fill(drive, &mut volume, Some(FOLDERS[0]), FILE_IN_FOLDER, 10_000);
+    volume
+        .write_file(
+            drive,
+            Some(FOLDERS[1]),
+            SETTINGS_FILE,
+            br#"{ "control": [ { "VTOY_MENU_TIMEOUT": "5" } ] }"#,
+            1_795_861_231,
+        )
+        .expect("settings");
 }
 
 /// A drive holding just the exFAT volume, with unused sectors around it.
@@ -445,16 +469,31 @@ pub fn repair_checksums(drive: &mut Drive, map: &Map, which: u8) {
 /// A file name for an operation: one that is on the volume, a new one, or
 /// whatever the input holds.
 pub fn name(input: &mut Input) -> String {
-    match input.byte() % 6 {
+    match input.byte() % 10 {
         0 => FILES[0].to_string(),
         1 => FILES[1].to_string(),
         2 => FILES[2].to_string(),
         3 => "new.iso".to_string(),
         4 => "A.ISO".to_string(),
-        _ => {
+        5 => {
             let len = usize::from(input.byte() % 40);
             String::from_utf8_lossy(input.bytes(len)).into_owned()
         }
+        6 => FILE_IN_FOLDER.to_string(),
+        7 => FOLDERS[0].to_string(),
+        8 => FOLDERS[1].to_string(),
+        _ => SETTINGS_FILE.to_string(),
+    }
+}
+
+/// The folder an operation works in: one of the two on the volume, the
+/// top folder, or anything a name can be.
+pub fn folder(input: &mut Input) -> Option<String> {
+    match input.byte() % 4 {
+        0 => Some(FOLDERS[0].to_string()),
+        1 => Some(FOLDERS[1].to_string()),
+        2 => None,
+        _ => Some(name(input)),
     }
 }
 
@@ -473,10 +512,11 @@ pub fn add_file(
     drive: &mut Drive,
     volume: &mut Volume,
     partition: &Range<u64>,
+    folder: Option<&str>,
     name: &str,
     size: u64,
 ) {
-    let Ok(allocation) = volume.allocate(drive, name, size) else {
+    let Ok(allocation) = volume.allocate(drive, folder, name, size) else {
         return;
     };
     let extents = volume.extents(&allocation);

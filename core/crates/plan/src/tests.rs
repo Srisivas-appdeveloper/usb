@@ -171,8 +171,9 @@ fn an_image_that_does_not_fit_the_drive_is_refused_before_anything_starts() {
         "big.iso is 8.0 GB but the drive holds only 8.0 GB"
     );
 
-    // A multiboot drive to be set up loses room to Ventoy and the file
-    // system; the limit is the one the job itself applies.
+    // A multiboot drive to be set up loses room to Ventoy, the file
+    // system, the images folder and Ventoy's settings; the limit is the
+    // one the job itself applies.
     let capacity = 8 * GB;
     let room = {
         let layout = bootpilot_ventoy::install::Plan::new(
@@ -184,8 +185,11 @@ fn an_image_that_does_not_fit_the_drive_is_refused_before_anything_starts() {
             },
         )
         .unwrap();
-        bootpilot_disk::exfat::capacity_when_empty(layout.data.sectors, layout.cluster_sectors)
-            .unwrap()
+        let empty =
+            bootpilot_disk::exfat::capacity_when_empty(layout.data.sectors, layout.cluster_sectors)
+                .unwrap();
+        assert_eq!(layout.image_room().unwrap(), empty - 3 * 32 * 1024);
+        layout.image_room().unwrap()
     };
     assert!(room < capacity - (32 << 20) && room > capacity - (64 << 20));
     for layout in [DriveLayout::Plain, DriveLayout::MultibootUnmanaged] {
@@ -201,10 +205,11 @@ fn an_image_that_does_not_fit_the_drive_is_refused_before_anything_starts() {
         ErrorCode::ImageTooLarge
     );
 
-    // A multiboot drive in use is judged by its free space.
-    let in_use = |free_bytes| DriveLayout::Multiboot {
+    // A multiboot drive in use is judged by the room it has left.
+    let in_use = |room_bytes| DriveLayout::Multiboot {
         images: 2,
-        free_bytes,
+        loose: 0,
+        room_bytes,
     };
     assert!(validate(
         multiboot,
@@ -219,7 +224,7 @@ fn an_image_that_does_not_fit_the_drive_is_refused_before_anything_starts() {
     );
     let error = error.unwrap_err();
     assert_eq!(error.code, ErrorCode::NoSpace);
-    assert!(error.detail.contains("has only 2.0 GB free"));
+    assert!(error.detail.contains("has room for only 2.0 GB"));
 
     // A catalog image is judged by its catalog size until the file is
     // there, and by the file after that.
@@ -286,18 +291,34 @@ fn the_summary_says_what_is_erased() {
         .starts_with("The drive you choose will be erased"));
     assert_eq!(plan.erases_drive, Some(true));
 
+    // Setting up says that it erases, where the images go, and that the
+    // user's own files are welcome afterwards.
     let plan = check(multiboot, Some(DriveLayout::Plain));
-    assert!(plan.summary.starts_with(
-        "SanDisk Ultra 32.0 GB will be erased and set up as a multiboot drive with Ventoy 1.1.18"
-    ));
+    assert_eq!(
+        plan.summary,
+        format!(
+            "SanDisk Ultra 32.0 GB will be erased, everything on it included, and set up as \
+             a multiboot drive with Ventoy 1.1.18. {ubuntu} is then copied into its BootPilot \
+             folder. Afterwards more images can be added without erasing, and your own files \
+             can be copied onto the drive beside that folder."
+        )
+    );
     assert_eq!(plan.erases_drive, Some(true));
 
     let in_use = DriveLayout::Multiboot {
         images: 3,
-        free_bytes: 20 * GB,
+        loose: 0,
+        room_bytes: 20 * GB,
     };
     let plan = check(multiboot, Some(in_use.clone()));
-    assert!(plan.summary.ends_with("Nothing on the drive is erased."));
+    assert_eq!(
+        plan.summary,
+        format!(
+            "{ubuntu} will be copied into the BootPilot folder of SanDisk Ultra 32.0 GB as \
+             one more image. Nothing on the drive is erased, and no file outside that folder \
+             is touched."
+        )
+    );
     assert_eq!(plan.erases_drive, Some(false));
     assert!(plan.warnings.is_empty());
 
@@ -305,7 +326,31 @@ fn the_summary_says_what_is_erased() {
     assert_eq!(plan.erases_drive, None);
     assert!(plan
         .summary
-        .contains("A drive that is not one yet is erased first"));
+        .contains("A drive that is not one yet is erased first, everything on it included"));
+    assert!(plan
+        .summary
+        .ends_with("your own files can be copied onto it afterwards."));
+
+    // Images outside the folder stay where they are, and the plan says
+    // what that means for the boot menu.
+    let older = |loose| DriveLayout::Multiboot {
+        images: 0,
+        loose,
+        room_bytes: 20 * GB,
+    };
+    let plan = check(multiboot, Some(older(2)));
+    assert_eq!(plan.erases_drive, Some(false));
+    assert_eq!(
+        plan.warnings,
+        [
+            "2 images on this drive are outside the BootPilot folder. Once that folder is in \
+             use, the boot menu lists only what is in it. Nothing is moved or deleted by adding \
+             an image; the drive's sheet offers to move them into the folder."
+        ]
+    );
+    assert!(check(multiboot, Some(older(1))).warnings[0]
+        .starts_with("1 image on this drive is outside the BootPilot folder."));
+    assert!(check(raw, Some(older(2))).warnings[0].contains("holding 2 images"));
 
     // A single bootable drive written over a multiboot drive loses the
     // images on it, and the plan says so.
@@ -314,17 +359,19 @@ fn the_summary_says_what_is_erased() {
         plan.warnings,
         [
             "This is a multiboot drive holding 3 images. Writing a single bootable drive over it \
-          erases all of them."
+             erases all of them and every other file on it."
         ]
     );
     let one = DriveLayout::Multiboot {
         images: 1,
-        free_bytes: GB,
+        loose: 0,
+        room_bytes: GB,
     };
     assert!(check(raw, Some(one)).warnings[0].contains("holding 1 image. "));
     let empty = DriveLayout::Multiboot {
         images: 0,
-        free_bytes: GB,
+        loose: 0,
+        room_bytes: GB,
     };
     assert!(check(raw, Some(empty)).warnings[0].contains("removes Ventoy"));
 
@@ -389,7 +436,7 @@ fn the_schema_file_is_the_contract_the_validator_enforces() {
     assert_eq!(properties.len(), 2);
     for property in properties.values() {
         let keys: Vec<&String> = property.as_object().unwrap().keys().collect();
-        assert_eq!(keys, ["enum", "type"]);
+        assert_eq!(keys, ["type", "enum"]);
     }
 
     // Every combination the schema allows is a plan the validator knows

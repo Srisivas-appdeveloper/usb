@@ -1,5 +1,6 @@
 //! The exFAT filesystem, as far as a multiboot drive needs it: create an
-//! empty volume, and list, add and delete files in its top folder.
+//! empty volume, and list, add, delete and move files in its top folder and
+//! the folders directly inside it.
 //!
 //! Follows Microsoft's published exFAT file system specification. Sizes
 //! and offsets inside a volume are in 512-byte sectors.
@@ -41,8 +42,14 @@ pub enum ExfatError {
     NameExists(String),
     #[error("there is no file named \"{0}\"")]
     NotFound(String),
-    #[error("the drive's top folder has no room for another file")]
+    #[error("the folder has no room for another file")]
     DirectoryFull,
+    #[error("\"{0}\" is a file, not a folder")]
+    NotAFolder(String),
+    #[error("\"{0}\" is a folder, not a file")]
+    NotAFile(String),
+    #[error("\"{name}\" is {size} bytes, more than the {limit} bytes that can be handled")]
+    TooLarge { name: String, size: u64, limit: u64 },
     #[error("an empty file cannot be added")]
     EmptyFile,
 }

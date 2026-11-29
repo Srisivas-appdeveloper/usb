@@ -25,10 +25,16 @@ fuzz_target!(|data: &[u8]| {
             layout: match shape >> 3 & 3 {
                 0 => DriveLayout::Plain,
                 1 => DriveLayout::MultibootUnmanaged,
-                _ => DriveLayout::Multiboot {
-                    images: input.u32() as usize,
-                    free_bytes: input.u64(),
-                },
+                _ => {
+                    // One number for both counts: its low half is the
+                    // images in the folder, its high half those outside.
+                    let counts = input.u32();
+                    DriveLayout::Multiboot {
+                        images: (counts & 0xFFFF) as usize,
+                        loose: (counts >> 16) as usize,
+                        room_bytes: input.u64(),
+                    }
+                }
             },
         }),
     };

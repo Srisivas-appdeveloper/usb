@@ -10,9 +10,14 @@
 //!   core must recognise the drive as a Ventoy drive, and the image only
 //!   becomes visible once it has been written and read back.
 //!
+//! Images go into the drive's images folder and nowhere else; Ventoy's
+//! settings on the drive limit its boot menu to that folder. Everything
+//! outside it and outside Ventoy's settings folder is the user's and is
+//! not touched.
+//!
 //! Neither job can be resumed. Both are safe to start again: setting up
-//! starts from scratch, and an interrupted copy leaves the drive's file
-//! table as it was.
+//! starts from scratch, and an interrupted copy leaves every file on the
+//! drive as it was.
 
 use std::io::SeekFrom;
 use std::sync::Arc;
@@ -36,15 +41,15 @@ use crate::types::{ConfirmPrompt, ErrorCode, JobError, JobEvent, JobState};
 const SETUP_RESTART_HINT: &str =
     "Reconnect the drive and start again. Setting up starts from the beginning.";
 const ADD_RESTART_HINT: &str =
-    "Reconnect the drive and start again. The images already on the drive are untouched.";
+    "Reconnect the drive and start again. The files already on the drive are untouched.";
 
 /// What the user is told about a Ventoy drive with a GUID partition table.
 const GPT_UNSUPPORTED: &str = "This drive was set up by Ventoy elsewhere in GPT style. That is \
      not supported yet: its images cannot be listed, added to or deleted here.";
 const ERASES_VENTOY_GPT: &str = "This is a Ventoy drive made elsewhere in GPT style. Setting it \
      up again erases every image on it.";
-const ERASES_VENTOY: &str =
-    "This is already a multiboot drive. Setting it up again erases every image on it.";
+const ERASES_VENTOY: &str = "This is already a multiboot drive. Setting it up again erases \
+     every image and every other file on it.";
 
 /// What a setup job installs: a Ventoy release archive and how to check it.
 pub struct VentoySource {
@@ -130,7 +135,7 @@ pub fn run(
                     "Cancelled. The drive is partly set up and must be set up again before use."
                 }
                 CancelPoint::DuringCopy => {
-                    "Cancelled. The image was not added; everything else on the drive is as it was."
+                    "Cancelled. The image was not added; every file on the drive is as it was."
                 }
             };
             (JobState::Cancelled, message.to_string(), None)
@@ -175,16 +180,37 @@ fn execute(
     }
 
     let Some(mut source) = job.setup.take() else {
-        // Adding to an existing Ventoy drive.
+        // Adding to an existing Ventoy drive. Whether its settings can be
+        // changed is found out before the copy, the change itself is made
+        // after it: until the image is there, the boot menu stays as it is.
         let mut volume = library::open(device.as_mut()).map_err(library_error)?;
+        // An image that cannot fit is refused before the folders it would
+        // go into are made: a refusal leaves the drive exactly as it was.
+        let room = library::room(device.as_mut(), &volume).map_err(library_error)?;
+        if image_len > room {
+            return Err(filesystem_error(ExfatError::NoSpace {
+                needed: image_len,
+                free: room,
+            }));
+        }
+        let pending =
+            library::prepare(device.as_mut(), &mut volume, unix_now()).map_err(library_error)?;
         let allocation = volume
-            .allocate(device.as_mut(), &job.image_name, image_len)
+            .allocate(
+                device.as_mut(),
+                Some(library::IMAGES_FOLDER),
+                &job.image_name,
+                image_len,
+            )
             .map_err(filesystem_error)?;
+        library::check_room(&volume, &pending, image_len).map_err(filesystem_error)?;
         let mut copy = Copy::new(job, 0, image_len);
         let Some(sha256) = copy.run(device.as_mut(), image.as_mut(), &mut volume, &allocation)?
         else {
             return Ok(Outcome::Cancelled(CancelPoint::DuringCopy));
         };
+        library::finish(device.as_mut(), &mut volume, &pending, unix_now())
+            .map_err(library_error)?;
         return Ok(Outcome::Done {
             sha256,
             installed: None,
@@ -208,8 +234,7 @@ fn execute(
             JobError::new(ErrorCode::UnsupportedDevice, error.to_string())
         }
     })?;
-    let room = exfat::capacity_when_empty(plan.data.sectors, plan.cluster_sectors)
-        .map_err(filesystem_error)?;
+    let room = plan.image_room().map_err(filesystem_error)?;
     if image_len > room {
         return Err(JobError::new(
             ErrorCode::ImageTooLarge,
@@ -278,9 +303,18 @@ fn execute(
         return Ok(Outcome::Cancelled(CancelPoint::DuringSetup));
     }
 
+    // The images folder, and the setting that limits the boot menu to it.
     let mut volume = Volume::open(device.as_mut(), plan.data).map_err(filesystem_error)?;
+    let pending =
+        library::prepare(device.as_mut(), &mut volume, unix_now()).map_err(library_error)?;
+    library::finish(device.as_mut(), &mut volume, &pending, unix_now()).map_err(library_error)?;
     let allocation = volume
-        .allocate(device.as_mut(), &job.image_name, image_len)
+        .allocate(
+            device.as_mut(),
+            Some(library::IMAGES_FOLDER),
+            &job.image_name,
+            image_len,
+        )
         .map_err(filesystem_error)?;
     let mut copy = Copy::new(job, boot_bytes, total);
     let Some(sha256) = copy.run(device.as_mut(), image.as_mut(), &mut volume, &allocation)? else {
@@ -469,11 +503,8 @@ impl<'a> Copy<'a> {
         }
 
         // Only a verified image is made visible.
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs());
         volume
-            .commit(device, allocation, now)
+            .commit(device, allocation, unix_now())
             .map_err(filesystem_error)?;
         Ok(Some(actual))
     }
@@ -503,22 +534,72 @@ pub fn read_library(device: &mut dyn BlockDevice) -> Result<LibraryState, JobErr
         Err(LibraryError::Filesystem(ExfatError::Device(error)))
         | Err(LibraryError::Device(error)) => Err(device_error(&error)),
         Err(LibraryError::Filesystem(error)) => Ok(LibraryState::Unreadable(error.to_string())),
+        Err(LibraryError::Config(problem)) => Ok(LibraryState::Unreadable(problem)),
     }
 }
 
-/// Deletes one image from a Ventoy drive and returns what is left.
+/// Deletes one image from the images folder of a Ventoy drive and
+/// returns what is left.
 pub fn delete_image(
     device: &mut dyn BlockDevice,
     name: &str,
 ) -> Result<library::Library, JobError> {
-    if let Eligibility::Blocked(reason) = guard::evaluate(device.facts()) {
-        return Err(JobError::new(
-            ErrorCode::UnsupportedDevice,
-            reason.message(),
-        ));
-    }
+    refuse_blocked(device)?;
     library::delete(device, name).map_err(library_error)?;
     library::list(device).map_err(library_error)
+}
+
+/// Moves the images in the top folder of a Ventoy drive into its images
+/// folder, limits the boot menu to that folder, and returns the result.
+/// The images are renamed, not copied.
+pub fn move_images(device: &mut dyn BlockDevice) -> Result<library::Library, JobError> {
+    refuse_blocked(device)?;
+    library::move_loose(device, unix_now()).map_err(library_error)?;
+    library::list(device).map_err(library_error)
+}
+
+/// What the user is told about images outside the images folder, if
+/// there are any.
+pub fn loose_notice(found: &library::Library) -> Option<String> {
+    let count = found.loose.len();
+    if count == 0 {
+        return None;
+    }
+    let (images, are, them) = if count == 1 {
+        ("image", "is", "it")
+    } else {
+        ("images", "are", "them")
+    };
+    let folder = library::IMAGES_FOLDER;
+    Some(if found.menu_limited {
+        format!(
+            "{count} {images} {are} outside the {folder} folder and {are} not listed in the \
+             boot menu, which shows only that folder. Moving {them} into the folder renames \
+             {them}; nothing is copied or deleted."
+        )
+    } else {
+        format!(
+            "{count} {images} {are} outside the {folder} folder. The boot menu lists {them} \
+             for now; once the folder is in use it shows only the folder. Moving {them} into \
+             the folder renames {them}; nothing is copied or deleted."
+        )
+    })
+}
+
+fn refuse_blocked(device: &mut dyn BlockDevice) -> Result<(), JobError> {
+    match guard::evaluate(device.facts()) {
+        Eligibility::Blocked(reason) => Err(JobError::new(
+            ErrorCode::UnsupportedDevice,
+            reason.message(),
+        )),
+        Eligibility::Allowed { .. } => Ok(()),
+    }
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 fn report(job: &MultibootJob, meter: &mut Meter, state: JobState, done: u64, total: u64) {
@@ -560,9 +641,12 @@ fn filesystem_error(error: ExfatError) -> JobError {
         ExfatError::EmptyFile => ErrorCode::ImageInvalid,
         ExfatError::NameExists(_) => ErrorCode::ImageExists,
         ExfatError::BadGeometry(_) => ErrorCode::UnsupportedDevice,
-        ExfatError::NotExfat(_) | ExfatError::Corrupt(_) | ExfatError::DirectoryFull => {
-            ErrorCode::FilesystemError
-        }
+        ExfatError::NotExfat(_)
+        | ExfatError::Corrupt(_)
+        | ExfatError::DirectoryFull
+        | ExfatError::NotAFolder(_)
+        | ExfatError::NotAFile(_)
+        | ExfatError::TooLarge { .. } => ErrorCode::FilesystemError,
         ExfatError::NotFound(_) => ErrorCode::ImageNotFound,
     };
     JobError::new(code, error.to_string())
@@ -574,6 +658,7 @@ fn library_error(error: LibraryError) -> JobError {
         LibraryError::NotVentoy(_) => JobError::new(ErrorCode::NotVentoy, error.to_string()),
         LibraryError::GptVentoy => JobError::new(ErrorCode::VentoyGptUnsupported, GPT_UNSUPPORTED),
         LibraryError::Filesystem(filesystem) => filesystem_error(filesystem),
+        LibraryError::Config(problem) => JobError::new(ErrorCode::VentoyConfigInvalid, problem),
     }
 }
 
@@ -721,9 +806,7 @@ mod tests {
         }
 
         fn library(&self) -> Vec<(String, u64)> {
-            let mut device = self.device(Faults::default());
-            library::list(device.as_mut())
-                .unwrap()
+            self.found()
                 .images
                 .into_iter()
                 .map(|file| (file.name, file.size))
@@ -732,6 +815,68 @@ mod tests {
 
         fn stick(&self) -> Vec<u8> {
             fs::read(self.stick_path()).unwrap()
+        }
+
+        fn found(&self) -> library::Library {
+            library::list(self.device(Faults::default()).as_mut()).unwrap()
+        }
+
+        /// Runs `work` on the drive's exFAT volume.
+        fn with_volume<T>(&self, work: impl FnOnce(&mut Volume, &mut dyn BlockDevice) -> T) -> T {
+            let mut device = self.device(Faults::default());
+            let mut volume = library::open(device.as_mut()).unwrap();
+            work(&mut volume, device.as_mut())
+        }
+
+        /// Puts a file into the top folder (`None`) or a folder in it.
+        fn put(&self, folder: Option<&str>, name: &str, data: &[u8]) {
+            self.with_volume(|volume, device| {
+                volume.write_file(device, folder, name, data, 0).unwrap()
+            });
+        }
+
+        fn read(&self, folder: Option<&str>, name: &str) -> Vec<u8> {
+            self.with_volume(|volume, device| {
+                volume.read_file(device, folder, name, 64 << 20).unwrap()
+            })
+        }
+
+        /// Lays the drive out as Ventoy's own installer, or BootPilot
+        /// before it had an images folder, left it: an empty volume with
+        /// no folders and no settings.
+        fn make_plain_ventoy(&self) {
+            let plan = Plan::new(self.facts.block_count, IDENTITY).unwrap();
+            let mut device = self.device(Faults::default());
+            plan.format_data(device.as_mut()).unwrap();
+            for (start, data) in plan.boot_areas(&self.images) {
+                device.write_blocks(start, data).unwrap();
+            }
+            device.write_blocks(0, &plan.sector0(&self.images)).unwrap();
+        }
+
+        /// Every file and folder outside the images folder, with the
+        /// contents of the files: what belongs to the user.
+        fn users_files(&self) -> Vec<(String, Vec<u8>)> {
+            self.with_volume(|volume, device| {
+                let mut seen = Vec::new();
+                for entry in volume.list(device, None).unwrap() {
+                    if entry.name == library::IMAGES_FOLDER {
+                        continue;
+                    }
+                    if !entry.is_directory {
+                        let data = volume.read_file(device, None, &entry.name, 64 << 20);
+                        seen.push((entry.name, data.unwrap()));
+                        continue;
+                    }
+                    seen.push((format!("{}/", entry.name), Vec::new()));
+                    for inner in volume.list(device, Some(&entry.name)).unwrap() {
+                        let data =
+                            volume.read_file(device, Some(&entry.name), &inner.name, 64 << 20);
+                        seen.push((format!("{}/{}", entry.name, inner.name), data.unwrap()));
+                    }
+                }
+                seen
+            })
         }
 
         /// Has the system's exFAT checker examine the data partition.
@@ -1172,5 +1317,409 @@ mod tests {
             ErrorCode::UnsupportedDevice
         );
         assert!(bench.stick().iter().all(|&byte| byte == 0));
+    }
+
+    const SEARCH_ONLY_THE_FOLDER: &str = "{\n  \"control\": [\n    {\n      \
+         \"VTOY_DEFAULT_SEARCH_ROOT\": \"/BootPilot\"\n    }\n  ]\n}\n";
+
+    #[test]
+    fn a_new_drive_keeps_its_images_in_a_folder_and_shows_only_that_in_the_menu() {
+        let bench = Bench::new(300);
+        let iso = image(5 * MIB + 321);
+        bench.set_up_with("ubuntu.iso", &iso);
+
+        let top = bench.with_volume(|volume, device| volume.list(device, None).unwrap());
+        assert_eq!(
+            top.iter()
+                .map(|entry| (entry.name.as_str(), entry.is_directory))
+                .collect::<Vec<_>>(),
+            [("BootPilot", true), ("ventoy", true)]
+        );
+        assert_eq!(bench.read(Some("BootPilot"), "ubuntu.iso"), iso);
+        assert_eq!(
+            bench.read(Some("ventoy"), "ventoy.json"),
+            SEARCH_ONLY_THE_FOLDER.as_bytes()
+        );
+
+        let found = bench.found();
+        assert!(found.menu_limited);
+        assert_eq!(found.loose, []);
+        assert_eq!(found.config_problem, None);
+        assert_eq!(found.images_bytes, (5 * MIB + 32 * 1024) as u64);
+        assert_eq!(found.other_bytes, 0);
+        assert_eq!(found.room_bytes, found.free_bytes);
+    }
+
+    #[test]
+    fn a_new_drive_takes_an_image_of_exactly_the_promised_size_and_not_a_byte_more() {
+        let bench = Bench::new(300);
+        let room = Plan::new(bench.facts.block_count, IDENTITY)
+            .unwrap()
+            .image_room()
+            .unwrap() as usize;
+
+        let state = bench.run(
+            bench.device(Faults::default()),
+            "over.iso",
+            &vec![3u8; room + 1],
+            bench.setup_source(),
+            Answer::Correct,
+        );
+        assert_eq!(state, JobState::Failed);
+        assert_eq!(
+            bench.last_event().error.unwrap().code,
+            ErrorCode::ImageTooLarge
+        );
+        assert!(bench.stick().iter().all(|&byte| byte == 0));
+
+        bench.set_up_with("exact.iso", &vec![3u8; room]);
+        let found = bench.found();
+        assert_eq!(found.free_bytes, 0);
+        assert_eq!(found.images_bytes, room as u64);
+        bench.assert_data_partition_clean();
+    }
+
+    #[test]
+    fn a_drive_from_before_the_folder_shows_its_images_and_moves_them_only_when_asked() {
+        let bench = Bench::new(300);
+        bench.make_plain_ventoy();
+        let (old, older) = (image(2 * MIB + 5), image(MIB));
+        bench.put(None, "old.iso", &old);
+        bench.put(None, "Older.IMG", &older);
+        bench.put(None, "letter.txt", b"dear reader");
+        bench.put(None, ".hidden.iso", b"not an image anyone sees");
+
+        // Looking at the drive changes nothing and reports what is where.
+        let before = bench.stick();
+        let found = bench.found();
+        assert_eq!(found.images, []);
+        assert_eq!(
+            found
+                .loose
+                .iter()
+                .map(|file| &file.name)
+                .collect::<Vec<_>>(),
+            ["old.iso", "Older.IMG"]
+        );
+        assert!(!found.menu_limited);
+        // Room for the two folders, the settings and a spare cluster.
+        assert_eq!(found.room_bytes, found.free_bytes - 4 * 32 * 1024);
+        assert_eq!(bench.stick(), before);
+
+        // Adding an image makes the folder and the settings, and leaves
+        // the old images where they are.
+        let new = image(3 * MIB);
+        let state = bench.add("new.iso", &new, Faults::default(), Answer::Correct);
+        assert_eq!(state, JobState::Done, "{:?}", bench.last_event());
+        let found = bench.found();
+        assert_eq!(bench.library(), [("new.iso".to_string(), new.len() as u64)]);
+        assert_eq!(found.loose.len(), 2);
+        assert!(found.menu_limited);
+        assert_eq!(bench.read(None, "old.iso"), old);
+        bench.assert_data_partition_clean();
+
+        // Moving is a rename: no space is used or freed, the contents
+        // are the same.
+        let mut device = bench.device(Faults::default());
+        let moved = move_images(device.as_mut()).unwrap();
+        assert_eq!(moved.loose, []);
+        assert_eq!(
+            moved
+                .images
+                .iter()
+                .map(|file| &file.name)
+                .collect::<Vec<_>>(),
+            ["new.iso", "old.iso", "Older.IMG"]
+        );
+        assert_eq!(moved.free_bytes, found.free_bytes);
+        assert_eq!(bench.read(Some("BootPilot"), "old.iso"), old);
+        assert_eq!(bench.read(Some("BootPilot"), "Older.IMG"), older);
+        assert_eq!(bench.read(None, "letter.txt"), b"dear reader");
+        assert_eq!(bench.read(None, ".hidden.iso"), b"not an image anyone sees");
+        bench.assert_data_partition_clean();
+    }
+
+    #[test]
+    fn moving_images_alone_sets_the_drive_up_for_the_folder() {
+        let bench = Bench::new(300);
+        bench.make_plain_ventoy();
+        bench.put(None, "old.iso", &image(MIB));
+        let mut device = bench.device(Faults::default());
+        let moved = move_images(device.as_mut()).unwrap();
+        assert_eq!(moved.loose, []);
+        assert_eq!(moved.images.len(), 1);
+        assert!(moved.menu_limited);
+        assert_eq!(
+            bench.read(Some("ventoy"), "ventoy.json"),
+            SEARCH_ONLY_THE_FOLDER.as_bytes()
+        );
+        bench.assert_data_partition_clean();
+    }
+
+    #[test]
+    fn nothing_is_moved_when_a_name_is_taken_in_the_folder() {
+        let bench = Bench::new(300);
+        bench.set_up_with("same.iso", &image(MIB));
+        bench.put(None, "free.iso", &[1; 3000]);
+        bench.put(None, "SAME.iso", &[2; 3000]);
+        let before = bench.stick();
+
+        let mut device = bench.device(Faults::default());
+        let error = move_images(device.as_mut()).unwrap_err();
+        assert_eq!(error.code, ErrorCode::ImageExists);
+        assert!(error.detail.contains("SAME.iso"));
+        assert_eq!(bench.stick(), before);
+    }
+
+    #[test]
+    fn the_users_files_are_the_same_after_every_kind_of_job() {
+        let bench = Bench::new(300);
+        bench.set_up_with("first.iso", &image(2 * MIB));
+        bench.put(None, "holiday.jpg", &image(700_000));
+        bench.put(None, "backup.iso", &image(900_000));
+        bench.with_volume(|volume, device| {
+            volume.create_folder(device, "Documents", 0).unwrap();
+            volume.create_folder(device, "Empty", 0).unwrap();
+        });
+        bench.put(Some("Documents"), "thesis.odt", &image(1_200_000));
+        bench.put(Some("Documents"), "first.iso", &image(40_000));
+        bench.put(Some("ventoy"), "theme.txt", b"title-text: \"mine\"");
+        let mine = bench.users_files();
+        assert_eq!(mine.len(), 9);
+
+        let added = bench.add(
+            "second.iso",
+            &image(6 * MIB),
+            Faults::default(),
+            Answer::Correct,
+        );
+        assert_eq!(added, JobState::Done);
+        assert_eq!(bench.users_files(), mine);
+        bench.assert_data_partition_clean();
+
+        let mut device = bench.device(Faults::default());
+        delete_image(device.as_mut(), "first.iso").unwrap();
+        assert_eq!(bench.users_files(), mine);
+
+        // What lies outside the folder cannot be deleted through it,
+        // whatever it is called.
+        for name in [
+            "backup.iso",
+            "holiday.jpg",
+            "Documents",
+            "../backup.iso",
+            "ventoy",
+        ] {
+            let error = delete_image(device.as_mut(), name).unwrap_err();
+            assert_eq!(error.code, ErrorCode::ImageNotFound, "{name}");
+        }
+        assert_eq!(bench.users_files(), mine);
+
+        let cancelled = bench.add(
+            "half.iso",
+            &image(8 * MIB),
+            Faults::default(),
+            Answer::CancelAtWriteProgress(MIB as u64),
+        );
+        assert_eq!(cancelled, JobState::Cancelled);
+        let faults = Faults {
+            detach_at_write: Some(3),
+            ..Faults::default()
+        };
+        let failed = bench.add("lost.iso", &image(8 * MIB), faults, Answer::Correct);
+        assert_eq!(failed, JobState::Failed);
+        assert_eq!(bench.users_files(), mine);
+        assert_eq!(
+            bench.library(),
+            [("second.iso".to_string(), 6 * MIB as u64)]
+        );
+
+        let found = bench.found();
+        assert_eq!(found.images_bytes, 6 * MIB as u64);
+        // Seven files of the user's in whole clusters, and two folders.
+        let clusters = |bytes: u64| bytes.div_ceil(32 * 1024);
+        assert_eq!(
+            found.other_bytes,
+            32 * 1024
+                * ([700_000, 900_000, 1_200_000, 40_000, 18]
+                    .into_iter()
+                    .map(clusters)
+                    .sum::<u64>()
+                    + 2)
+        );
+        assert_eq!(
+            found
+                .loose
+                .iter()
+                .map(|file| &file.name)
+                .collect::<Vec<_>>(),
+            ["backup.iso"]
+        );
+        bench.assert_data_partition_clean();
+    }
+
+    #[test]
+    fn settings_already_on_the_drive_keep_everything_but_the_search_folder() {
+        let bench = Bench::new(300);
+        bench.make_plain_ventoy();
+        bench.with_volume(|volume, device| volume.create_folder(device, "ventoy", 0).unwrap());
+        let theirs = r#"{
+  "control": [ { "VTOY_MENU_TIMEOUT": "10" }, { "VTOY_DEFAULT_SEARCH_ROOT": "/ISO" } ],
+  "theme": { "file": "/ventoy/theme/theme.txt" }
+}"#;
+        bench.put(Some("ventoy"), "ventoy.json", theirs.as_bytes());
+        assert!(!bench.found().menu_limited);
+
+        let state = bench.add("new.iso", &image(MIB), Faults::default(), Answer::Correct);
+        assert_eq!(state, JobState::Done, "{:?}", bench.last_event());
+        let written = String::from_utf8(bench.read(Some("ventoy"), "ventoy.json")).unwrap();
+        assert_eq!(
+            written,
+            "{\n  \"control\": [\n    {\n      \"VTOY_MENU_TIMEOUT\": \"10\"\n    },\n    {\n      \
+             \"VTOY_DEFAULT_SEARCH_ROOT\": \"/BootPilot\"\n    }\n  ],\n  \"theme\": {\n    \
+             \"file\": \"/ventoy/theme/theme.txt\"\n  }\n}\n"
+        );
+        assert!(bench.found().menu_limited);
+        bench.assert_data_partition_clean();
+
+        // The next image finds the setting in place and leaves the file
+        // alone, byte for byte.
+        bench.add("next.iso", &image(MIB), Faults::default(), Answer::Correct);
+        assert_eq!(
+            bench.read(Some("ventoy"), "ventoy.json"),
+            written.as_bytes()
+        );
+    }
+
+    #[test]
+    fn settings_that_cannot_be_read_stop_the_job_before_it_writes_anything() {
+        for (theirs, why) in [
+            (
+                "{ \"control\": [ { \"VTOY_MENU_TIMEOUT\": \"10\" }",
+                "not valid JSON",
+            ),
+            (
+                "{ \"control\": \"/ISO\" }",
+                "not laid out as Ventoy describes",
+            ),
+            ("{ \"theme\": 1, \"theme\": 2 }", "cannot be kept exactly"),
+        ] {
+            let bench = Bench::new(300);
+            bench.make_plain_ventoy();
+            bench.with_volume(|volume, device| volume.create_folder(device, "ventoy", 0).unwrap());
+            bench.put(Some("ventoy"), "ventoy.json", theirs.as_bytes());
+            bench.put(None, "old.iso", &image(MIB));
+            let before = bench.stick();
+
+            // The drive can still be looked at, and says what is wrong.
+            let found = bench.found();
+            assert!(found.config_problem.as_ref().unwrap().contains(why));
+            assert!(!found.menu_limited);
+            assert_eq!(found.loose.len(), 1);
+
+            let state = bench.add("new.iso", &image(MIB), Faults::default(), Answer::Correct);
+            assert_eq!(state, JobState::Failed);
+            let error = bench.last_event().error.unwrap();
+            assert_eq!(error.code, ErrorCode::VentoyConfigInvalid);
+            assert!(error.detail.contains(why), "{}", error.detail);
+            assert!(error.hint.contains("does not overwrite"));
+
+            let mut device = bench.device(Faults::default());
+            let error = move_images(device.as_mut()).unwrap_err();
+            assert_eq!(error.code, ErrorCode::VentoyConfigInvalid);
+            assert_eq!(bench.stick(), before, "{why}");
+        }
+    }
+
+    #[test]
+    fn a_file_where_a_folder_belongs_stops_the_job_and_is_left_alone() {
+        for name in ["BootPilot", "ventoy"] {
+            let bench = Bench::new(300);
+            bench.make_plain_ventoy();
+            bench.put(None, name, b"a file of the user's with an unlucky name");
+            let state = bench.add("new.iso", &image(MIB), Faults::default(), Answer::Correct);
+            assert_eq!(state, JobState::Failed, "{name}");
+            let error = bench.last_event().error.unwrap();
+            assert!(
+                matches!(
+                    error.code,
+                    ErrorCode::FilesystemError | ErrorCode::VentoyConfigInvalid
+                ),
+                "{error:?}"
+            );
+            assert!(
+                error.detail.contains("is a file, not a folder"),
+                "{}",
+                error.detail
+            );
+            assert_eq!(
+                bench.read(None, name),
+                b"a file of the user's with an unlucky name"
+            );
+            assert_eq!(bench.library(), []);
+            bench.assert_data_partition_clean();
+        }
+    }
+
+    #[test]
+    fn a_cancelled_copy_onto_an_older_drive_leaves_its_boot_menu_as_it_was() {
+        let bench = Bench::new(300);
+        bench.make_plain_ventoy();
+        bench.put(None, "old.iso", &image(MIB));
+        let state = bench.add(
+            "half.iso",
+            &image(8 * MIB),
+            Faults::default(),
+            Answer::CancelAtWriteProgress(MIB as u64),
+        );
+        assert_eq!(state, JobState::Cancelled);
+        let found = bench.found();
+        assert!(
+            !found.menu_limited,
+            "the menu still searches the whole drive"
+        );
+        assert_eq!(found.images, []);
+        assert_eq!(found.loose.len(), 1);
+        assert!(bench
+            .with_volume(|volume, device| volume.find(device, Some("ventoy"), "ventoy.json"))
+            .unwrap()
+            .is_none());
+        bench.assert_data_partition_clean();
+    }
+
+    #[test]
+    fn an_older_drive_takes_exactly_the_room_it_reports() {
+        let bench = Bench::new(300);
+        bench.make_plain_ventoy();
+        bench.put(None, "mine.bin", &image(3 * MIB + 17));
+        let room = bench.found().room_bytes as usize;
+        let before = bench.stick();
+
+        let state = bench.add(
+            "over.iso",
+            &vec![1u8; room + 1],
+            Faults::default(),
+            Answer::Correct,
+        );
+        assert_eq!(state, JobState::Failed);
+        assert_eq!(bench.last_event().error.unwrap().code, ErrorCode::NoSpace);
+        assert!(
+            bench.stick() == before,
+            "the refused image changed the drive"
+        );
+
+        let state = bench.add(
+            "fits.iso",
+            &vec![1u8; room],
+            Faults::default(),
+            Answer::Correct,
+        );
+        assert_eq!(state, JobState::Done, "{:?}", bench.last_event());
+        let found = bench.found();
+        assert!(found.menu_limited);
+        // The cluster kept spare for the settings folder was not needed.
+        assert_eq!(found.free_bytes, 32 * 1024);
+        assert_eq!(found.room_bytes, found.free_bytes);
+        bench.assert_data_partition_clean();
     }
 }

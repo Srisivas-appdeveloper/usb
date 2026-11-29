@@ -46,6 +46,7 @@ pub enum ErrorCode {
     VentoyArchiveInvalid,
     NotVentoy,
     VentoyGptUnsupported,
+    VentoyConfigInvalid,
     FormatFailed,
     FilesystemError,
     NoSpace,
@@ -76,6 +77,7 @@ impl ErrorCode {
             ErrorCode::VentoyArchiveInvalid => "VENTOY_ARCHIVE_INVALID",
             ErrorCode::NotVentoy => "NOT_VENTOY",
             ErrorCode::VentoyGptUnsupported => "VENTOY_GPT_UNSUPPORTED",
+            ErrorCode::VentoyConfigInvalid => "VENTOY_CONFIG_INVALID",
             ErrorCode::FormatFailed => "FORMAT_FAILED",
             ErrorCode::FilesystemError => "FILESYSTEM_ERROR",
             ErrorCode::NoSpace => "NO_SPACE",
@@ -146,6 +148,10 @@ impl ErrorCode {
                 "Manage this drive's images on a computer for now. To use it here it has to \
                  be set up again, which erases every image on it."
             }
+            ErrorCode::VentoyConfigInvalid => {
+                "BootPilot does not overwrite a settings file it cannot keep. Correct or \
+                 remove ventoy/ventoy.json on the drive with a computer, then try again."
+            }
             ErrorCode::FormatFailed => {
                 "Unplug the drive, plug it back in and start again. If it keeps failing, the \
                  drive may be faulty."
@@ -160,7 +166,8 @@ impl ErrorCode {
                  not end in a dot or a space."
             }
             ErrorCode::ImageExists => {
-                "Delete the image of that name from the drive first, or rename the file."
+                "Delete the image of that name from the drive's BootPilot folder first, or rename \
+                 the file."
             }
             ErrorCode::ImageNotFound => "Check the drive again to see what is on it now.",
             ErrorCode::StateIo => "Free up some storage on the phone and try again.",

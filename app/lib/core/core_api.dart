@@ -69,6 +69,10 @@ abstract interface class CoreApi {
     required String name,
   });
 
+  /// Moves the images in the top folder of a multiboot drive into its
+  /// images folder, by renaming them, and returns what the drive holds.
+  Future<bridge.Library> moveLibraryImages({required int usbFd});
+
   /// The Ventoy release multiboot drives are set up with.
   bridge.VentoyRelease ventoyRelease();
 
@@ -161,6 +165,10 @@ class RustCoreApi implements CoreApi {
     required int usbFd,
     required String name,
   }) => bridge.deleteLibraryImage(usbFd: usbFd, name: name);
+
+  @override
+  Future<bridge.Library> moveLibraryImages({required int usbFd}) =>
+      bridge.moveLibraryImages(usbFd: usbFd);
 
   @override
   bridge.VentoyRelease ventoyRelease() => bridge.ventoyRelease();

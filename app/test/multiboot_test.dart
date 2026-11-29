@@ -147,6 +147,15 @@ void main() {
       expect(find.text('This drive needs Ventoy 1.1.18'), findsNothing);
       expect(find.text('On this drive'), findsOneWidget);
       expect(find.text('18.7 GB free of 30.7 GB'), findsOneWidget);
+      expect(find.text('Images in the BootPilot folder'), findsWidgets);
+      expect(
+        find.bySemanticsLabel(
+          'Images in the BootPilot folder: 12.0 GB, Other files: 0 bytes, '
+          'Free: 18.7 GB',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Images outside the folder'), findsNothing);
       expect(find.text('ubuntu.iso'), findsOneWidget);
       expect(find.text('Win11.iso'), findsOneWidget);
       expect(
@@ -175,7 +184,10 @@ void main() {
     await tester.tap(delete);
     await tester.pumpAndSettle();
     expect(
-      find.text('Win11.iso will be removed from the drive.'),
+      find.text(
+        'Win11.iso will be removed from the BootPilot folder of the drive. '
+        'Nothing else on the drive changes.',
+      ),
       findsOneWidget,
     );
 
@@ -275,6 +287,172 @@ void main() {
     }
   });
 
+  testWidgets('images outside the folder are shown and moved only when the '
+      'user agrees', (tester) async {
+    core.nextReport = report(multiboot: olderLibrary);
+    await pumpApp(tester);
+    await chooseDrive(tester);
+
+    // What the drive holds, and what that means, in the core's words.
+    expect(find.text('No images yet.'), findsOneWidget);
+    expect(find.text('Images outside the folder'), findsOneWidget);
+    expect(find.text('mint.iso'), findsOneWidget);
+    expect(find.text('rescue.img'), findsOneWidget);
+    expect(find.text(looseNotice), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(
+        'Images in the BootPilot folder: 0 bytes, Other files: 9.1 GB, '
+        'Free: 21.6 GB',
+      ),
+      findsOneWidget,
+    );
+    // An image outside the folder cannot be deleted from here.
+    expect(find.byTooltip('Delete mint.iso'), findsNothing);
+    expect(core.calls, isEmpty);
+
+    final move = find.byKey(const ValueKey('move-images'));
+    await tester.ensureVisible(move);
+    await tester.pumpAndSettle();
+    await tester.tap(move);
+    await tester.pumpAndSettle();
+    expect(find.text('Move into the BootPilot folder?'), findsOneWidget);
+    expect(
+      find.textContaining('renamed on the drive, not copied'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Leave them'));
+    await tester.pumpAndSettle();
+    expect(core.calls, isEmpty);
+
+    await tester.tap(move);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Move'));
+    await tester.pumpAndSettle();
+    expect(core.calls, ['moveLibraryImages']);
+    expect(find.text('Images outside the folder'), findsNothing);
+    expect(find.byTooltip('Delete mint.iso'), findsOneWidget);
+    expect(find.byTooltip('Delete rescue.img'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(
+        'Images in the BootPilot folder: 3.7 GB, Other files: 5.4 GB, '
+        'Free: 21.6 GB',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a move the core refuses says why and shows the drive as it is', (
+    tester,
+  ) async {
+    core.nextReport = report(multiboot: olderLibrary);
+    core.moveError = const ApiError(
+      code: 'IMAGE_EXISTS',
+      detail: 'a file named "mint.iso" already exists',
+      recoverable: false,
+      hint:
+          'Delete the image of that name from the drive\'s BootPilot folder '
+          'first, or rename the file.',
+    );
+    await pumpApp(tester);
+    await chooseDrive(tester);
+    final move = find.byKey(const ValueKey('move-images'));
+    await tester.ensureVisible(move);
+    await tester.pumpAndSettle();
+    await tester.tap(move);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Move'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('a file named "mint.iso" already exists'), findsOneWidget);
+    expect(find.text('Images outside the folder'), findsOneWidget);
+  });
+
+  testWidgets('settings on the drive that cannot be changed are named', (
+    tester,
+  ) async {
+    const problem =
+        'ventoy.json is not valid JSON: expected value at line 1 column 3. '
+        'BootPilot does not overwrite a settings file it cannot keep.';
+    core.nextReport = report(
+      multiboot: const Library(
+        folder: 'BootPilot',
+        images: [],
+        loose: [],
+        settingsProblem: problem,
+        imagesBytes: 0,
+        otherBytes: 1000000,
+        freeBytes: 30000000000,
+        roomBytes: 30000000000,
+        totalBytes: 30700000000,
+      ),
+    );
+    await pumpApp(tester);
+    await chooseDrive(tester);
+    expect(
+      find.text('No image can be added to this drive as it is'),
+      findsOneWidget,
+    );
+    expect(find.text(problem), findsOneWidget);
+  });
+
+  testWidgets('the drive sheet shows how the space of the drive is used', (
+    tester,
+  ) async {
+    core.nextReport = report(multiboot: olderLibrary);
+    await pumpApp(tester);
+    await chooseDrive(tester);
+
+    final token = find.byKey(const ValueKey('token-drive'));
+    await tester.ensureVisible(token);
+    await tester.pumpAndSettle();
+    await tester.tap(token);
+    await tester.pumpAndSettle();
+    expect(find.text('Space on the chosen drive'), findsOneWidget);
+    final sheet = find.byType(BottomSheet);
+    for (final line in ['Other files', '9.1 GB', 'Free', '21.6 GB']) {
+      expect(
+        find.descendant(of: sheet, matching: find.text(line)),
+        findsOneWidget,
+      );
+    }
+    expect(
+      find.descendant(
+        of: sheet,
+        matching: find.text('Images in the BootPilot folder'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('setting a drive up says that it erases and that files of '
+      'one\'s own are welcome afterwards', (tester) async {
+    await pumpApp(tester);
+    final token = find.byKey(const ValueKey('token-mode'));
+    await tester.ensureVisible(token);
+    await tester.pumpAndSettle();
+    await tester.tap(token);
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('The drive is erased and set up once with Ventoy'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('free for your own files, copied on afterwards'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('A multiboot drive'));
+    await tester.pumpAndSettle();
+
+    await chooseImageAndCheckDrive(tester);
+    expect(
+      find.textContaining(
+        'Setting the drive up erases everything on it; your own files can '
+        'be copied onto it afterwards.',
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('at 200% text size the library does not overflow', (
     tester,
   ) async {
@@ -290,8 +468,26 @@ void main() {
     await chooseImageAndCheckDrive(tester);
     expect(tester.takeException(), isNull);
 
-    core.nextReport = report();
+    core.nextReport = report(multiboot: olderLibrary);
     await chooseDrive(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.text('Images outside the folder'), findsOneWidget);
+    final token = find.byKey(const ValueKey('token-drive'));
+    await tester.ensureVisible(token);
+    await tester.pumpAndSettle();
+    await tester.tap(token);
+    await tester.pumpAndSettle();
+    expect(find.text('Space on the chosen drive'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // The sheet is open: choosing the drive in it has the core check it
+    // again, and this time it is not a multiboot drive.
+    core.nextReport = report();
+    final drive = find.widgetWithText(ListTile, 'SanDisk Ultra');
+    await tester.ensureVisible(drive);
+    await tester.pumpAndSettle();
+    await tester.tap(drive);
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('This drive needs Ventoy 1.1.18'), findsOneWidget);
   });

@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 808127848;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -781772156;
 
 // Section: executor
 
@@ -575,6 +575,39 @@ fn wire__crate__api__make_plan_impl(
             move |context| {
                 transform_result_sse::<_, crate::api::ApiError>((move || {
                     let output_ok = crate::api::make_plan(api_catalog_id, api_mode)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__move_library_images_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "move_library_images",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_usb_fd = <i32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::ApiError>((move || {
+                    let output_ok = crate::api::move_library_images(api_usb_fd)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -1230,12 +1263,26 @@ impl SseDecode for crate::api::LaptopHit {
 impl SseDecode for crate::api::Library {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_folder = <String>::sse_decode(deserializer);
         let mut var_images = <Vec<crate::api::LibraryItem>>::sse_decode(deserializer);
+        let mut var_loose = <Vec<crate::api::LibraryItem>>::sse_decode(deserializer);
+        let mut var_looseNotice = <Option<String>>::sse_decode(deserializer);
+        let mut var_settingsProblem = <Option<String>>::sse_decode(deserializer);
+        let mut var_imagesBytes = <i64>::sse_decode(deserializer);
+        let mut var_otherBytes = <i64>::sse_decode(deserializer);
         let mut var_freeBytes = <i64>::sse_decode(deserializer);
+        let mut var_roomBytes = <i64>::sse_decode(deserializer);
         let mut var_totalBytes = <i64>::sse_decode(deserializer);
         return crate::api::Library {
+            folder: var_folder,
             images: var_images,
+            loose: var_loose,
+            loose_notice: var_looseNotice,
+            settings_problem: var_settingsProblem,
+            images_bytes: var_imagesBytes,
+            other_bytes: var_otherBytes,
             free_bytes: var_freeBytes,
+            room_bytes: var_roomBytes,
             total_bytes: var_totalBytes,
         };
     }
@@ -1488,13 +1535,15 @@ impl SseDecode for crate::api::PlanDrive {
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_capacityBytes = <i64>::sse_decode(deserializer);
         let mut var_multibootImages = <Option<u32>>::sse_decode(deserializer);
-        let mut var_multibootFreeBytes = <Option<i64>>::sse_decode(deserializer);
+        let mut var_multibootLooseImages = <u32>::sse_decode(deserializer);
+        let mut var_multibootRoomBytes = <Option<i64>>::sse_decode(deserializer);
         let mut var_multibootUnmanaged = <bool>::sse_decode(deserializer);
         return crate::api::PlanDrive {
             name: var_name,
             capacity_bytes: var_capacityBytes,
             multiboot_images: var_multibootImages,
-            multiboot_free_bytes: var_multibootFreeBytes,
+            multiboot_loose_images: var_multibootLooseImages,
+            multiboot_room_bytes: var_multibootRoomBytes,
             multiboot_unmanaged: var_multibootUnmanaged,
         };
     }
@@ -1620,14 +1669,15 @@ fn pde_ffi_dispatcher_primary_impl(
         14 => wire__crate__api__latest_download_impl(port, ptr, rust_vec_len, data_len),
         15 => wire__crate__api__latest_job_impl(port, ptr, rust_vec_len, data_len),
         16 => wire__crate__api__make_plan_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__probe_usb_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__resume_flash_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__start_catalog_download_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__start_plan_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__start_ventoy_download_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__validate_plan_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__wizard_images_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__wizard_layouts_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__move_library_images_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__probe_usb_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__resume_flash_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__start_catalog_download_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__start_plan_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__start_ventoy_download_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__validate_plan_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__wizard_images_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__wizard_layouts_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1640,7 +1690,7 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        23 => wire__crate__api__ventoy_release_impl(ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__ventoy_release_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1915,8 +1965,15 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::LaptopHit> for crate::api::La
 impl flutter_rust_bridge::IntoDart for crate::api::Library {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.folder.into_into_dart().into_dart(),
             self.images.into_into_dart().into_dart(),
+            self.loose.into_into_dart().into_dart(),
+            self.loose_notice.into_into_dart().into_dart(),
+            self.settings_problem.into_into_dart().into_dart(),
+            self.images_bytes.into_into_dart().into_dart(),
+            self.other_bytes.into_into_dart().into_dart(),
             self.free_bytes.into_into_dart().into_dart(),
+            self.room_bytes.into_into_dart().into_dart(),
             self.total_bytes.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -1968,7 +2025,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::PlanDrive {
             self.name.into_into_dart().into_dart(),
             self.capacity_bytes.into_into_dart().into_dart(),
             self.multiboot_images.into_into_dart().into_dart(),
-            self.multiboot_free_bytes.into_into_dart().into_dart(),
+            self.multiboot_loose_images.into_into_dart().into_dart(),
+            self.multiboot_room_bytes.into_into_dart().into_dart(),
             self.multiboot_unmanaged.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -2323,8 +2381,15 @@ impl SseEncode for crate::api::LaptopHit {
 impl SseEncode for crate::api::Library {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.folder, serializer);
         <Vec<crate::api::LibraryItem>>::sse_encode(self.images, serializer);
+        <Vec<crate::api::LibraryItem>>::sse_encode(self.loose, serializer);
+        <Option<String>>::sse_encode(self.loose_notice, serializer);
+        <Option<String>>::sse_encode(self.settings_problem, serializer);
+        <i64>::sse_encode(self.images_bytes, serializer);
+        <i64>::sse_encode(self.other_bytes, serializer);
         <i64>::sse_encode(self.free_bytes, serializer);
+        <i64>::sse_encode(self.room_bytes, serializer);
         <i64>::sse_encode(self.total_bytes, serializer);
     }
 }
@@ -2542,7 +2607,8 @@ impl SseEncode for crate::api::PlanDrive {
         <String>::sse_encode(self.name, serializer);
         <i64>::sse_encode(self.capacity_bytes, serializer);
         <Option<u32>>::sse_encode(self.multiboot_images, serializer);
-        <Option<i64>>::sse_encode(self.multiboot_free_bytes, serializer);
+        <u32>::sse_encode(self.multiboot_loose_images, serializer);
+        <Option<i64>>::sse_encode(self.multiboot_room_bytes, serializer);
         <bool>::sse_encode(self.multiboot_unmanaged, serializer);
     }
 }
