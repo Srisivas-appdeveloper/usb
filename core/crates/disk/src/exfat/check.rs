@@ -9,8 +9,9 @@
 //! space that is in use. So nothing is written to a volume until all of it
 //! has been read and found to agree with itself:
 //!
-//! * every folder, however deep, parses: entry sets complete, their
-//!   checksums and name hashes right, sizes possible;
+//! * every folder, however deep, parses from its first entry to the end
+//!   of its last cluster: entry sets complete, their checksums and name
+//!   hashes right, sizes possible, nothing after the entry that ends it;
 //! * every file and folder has exactly the clusters its size needs, in one
 //!   run or as a chain in the FAT that ends where it should;
 //! * every one of those clusters lies inside the volume, is marked as in
@@ -37,15 +38,13 @@ use super::{
 };
 use crate::SECTOR;
 
-/// How much folder data is read before the examination gives up: enough
-/// for some two million files.
-const MAX_FOLDER_DATA: u64 = 256 << 20;
+/// How much folder data is read before the examination gives up. Every
+/// folder takes at least a cluster, used or not: this is 8,000 folders on
+/// a drive with 128 KiB clusters, 32,000 on one with 32 KiB clusters.
+const MAX_FOLDER_DATA: u64 = 1 << 30;
 /// How deep folders may be nested. A path of 32,760 characters, the most
 /// exFAT allows, cannot be deeper than this by much.
 const MAX_DEPTH: usize = 256;
-/// A folder is read this many sectors at a time, up to its last entry:
-/// most folders use a small part of the clusters they have.
-const FOLDER_CHUNK_SECTORS: u64 = 16;
 /// The FAT is read this many sectors at a time.
 const FAT_WINDOW_SECTORS: u64 = 128;
 const FLAG_ALLOCATION_POSSIBLE: u8 = 0x01;
@@ -298,40 +297,22 @@ impl Volume {
         Ok(runs)
     }
 
-    /// Reads a folder's entries up to the one that ends them.
+    /// Reads all of a folder: what follows the entry that ends it has to
+    /// be looked at too.
     fn read_entries(
         &self,
         device: &mut dyn BlockDevice,
         clusters: &[u32],
         budget: &mut u64,
     ) -> Result<Vec<u8>, ExfatError> {
-        let mut data = Vec::new();
-        for run in to_runs(clusters) {
-            let sectors = u64::from(run.clusters) * self.cluster_sectors;
-            let mut done = 0;
-            while done < sectors {
-                let count = FOLDER_CHUNK_SECTORS.min(sectors - done);
-                let bytes = count * SECTOR as u64;
-                if bytes > *budget {
-                    return Err(ExfatError::Unchecked(format!(
-                        "its folders hold more than {MAX_FOLDER_DATA} bytes of entries"
-                    )));
-                }
-                *budget -= bytes;
-                let chunk = read_sectors(device, self.cluster_lba(run.first) + done, count)?;
-                let ended = chunk
-                    .as_chunks::<ENTRY_LEN>()
-                    .0
-                    .iter()
-                    .any(|entry| entry[0] == 0);
-                data.extend(chunk);
-                if ended {
-                    return Ok(data);
-                }
-                done += count;
-            }
+        let bytes = clusters.len() as u64 * self.cluster_bytes();
+        if bytes > *budget {
+            return Err(ExfatError::Unchecked(format!(
+                "its folders take more than {MAX_FOLDER_DATA} bytes"
+            )));
         }
-        Ok(data)
+        *budget -= bytes;
+        self.read_clusters(device, clusters)
     }
 }
 
@@ -408,7 +389,17 @@ fn check_kinds(data: &[u8], top: bool, path: &str) -> Result<(), ExfatError> {
         let entry = &entries[index];
         index += 1;
         match entry[0] {
-            0 => break,
+            // The entry that ends the folder. Nothing may follow it:
+            // whoever writes the next entry there would bring what
+            // follows back as part of the folder.
+            0 => {
+                if entries[index..].iter().any(|entry| entry[0] != 0) {
+                    return Err(ExfatError::Corrupt(format!(
+                        "{place} has entries after the one that ends it"
+                    )));
+                }
+                break;
+            }
             kind if kind & ENTRY_IN_USE == 0 => {}
             // A file's further entries were checked with it.
             ENTRY_FILE => index += usize::from(entry[1]),

@@ -1314,7 +1314,7 @@ impl Volume {
         self.bitmap[index as usize / 8] & (1 << (index % 8)) != 0
     }
 
-    fn read_clusters(
+    pub(super) fn read_clusters(
         &self,
         device: &mut dyn BlockDevice,
         clusters: &[u32],

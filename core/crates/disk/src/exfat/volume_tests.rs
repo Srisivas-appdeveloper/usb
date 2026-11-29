@@ -1637,7 +1637,7 @@ impl BlockDevice for Counting<'_> {
 }
 
 #[test]
-fn examining_a_volume_with_thousands_of_files_reads_little() {
+fn examining_a_volume_with_thousands_of_files_reads_its_folders_and_little_else() {
     // A 4 GiB volume with the 128 KiB clusters of a large drive: 100
     // folders of 30 files each, 100 more files in the top folder, and one
     // file of 1.5 GiB in two pieces, held together by 12,000 FAT entries.
@@ -1704,11 +1704,11 @@ fn examining_a_volume_with_thousands_of_files_reads_little() {
     );
     assert_eq!((files, folders), (3102, 101));
     assert_eq!(counting.writes, 0);
-    // The entries of 3,100 files are some 600 kB; the FAT of the file in
-    // pieces is read 64 KiB at a time. The folders' unused space is not
-    // read: 101 folders of one cluster each would be 13 MB.
-    assert!(counting.bytes < 3 << 20, "{} bytes read", counting.bytes);
-    assert!(counting.reads < 600, "{} reads", counting.reads);
+    // Every folder is read to the end of its clusters, used or not: 101
+    // folders of one 128 KiB cluster each are 13 MB. The FAT of the file
+    // in pieces is read 64 KiB at a time.
+    assert!(counting.bytes < 14 << 20, "{} bytes read", counting.bytes);
+    assert!(counting.reads < 300, "{} reads", counting.reads);
     stick.assert_fsck_clean();
 }
 
