@@ -6,8 +6,8 @@ use std::sync::{Arc, OnceLock};
 
 use bootpilot_disk::exfat::Volume;
 use bootpilot_fuzz::{
-    add_file, damage, folder, name, plain_base, repair_checksums, size, Drive, Input, Map, Watch,
-    DATA,
+    add_file, damage, folder, fsck, name, plain_base, repair_checksums, size, Drive, Input, Map,
+    Watch, DATA,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -62,7 +62,7 @@ fuzz_target!(|data: &[u8]| {
             }
             5 => match Volume::open(&mut drive, DATA) {
                 Ok(reopened) => volume = reopened,
-                Err(_) => return,
+                Err(_) => break,
             },
             // The same in a folder, and what only folders are used for.
             6 => {
@@ -139,4 +139,5 @@ fuzz_target!(|data: &[u8]| {
             }
         }
     }
+    fsck(&mut drive);
 });

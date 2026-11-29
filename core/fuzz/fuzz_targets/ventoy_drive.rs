@@ -6,7 +6,7 @@
 use std::sync::{Arc, OnceLock};
 
 use bootpilot_fuzz::{
-    add_file, damage, name, repair_checksums, size, ventoy_base, Drive, Input, Map, Watch,
+    add_file, damage, fsck, name, repair_checksums, size, ventoy_base, Drive, Input, Map, Watch,
     DATA_SECTORS, DATA_START, SECTOR,
 };
 use bootpilot_jobs::multiboot::{delete_image, move_images, read_library};
@@ -146,5 +146,8 @@ fuzz_target!(|data: &[u8]| {
                 );
             }
         }
+    }
+    if intact {
+        fsck(&mut drive);
     }
 });

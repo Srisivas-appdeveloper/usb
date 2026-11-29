@@ -74,6 +74,9 @@ pub struct Drive {
     writable: Option<Range<u64>>,
     /// How many times the code under test has written.
     writes: u64,
+    /// Whether an operation has changed the volume since `fsck.exfat`
+    /// last looked at it.
+    unexamined: bool,
 }
 
 impl Drive {
@@ -90,6 +93,7 @@ impl Drive {
             changed: Sectors::default(),
             writable: None,
             writes: 0,
+            unexamined: false,
         }
     }
 
@@ -790,15 +794,21 @@ impl Watch {
             }
         }
 
-        fsck(drive);
+        drive.unexamined = true;
     }
 }
 
-/// Has `fsck.exfat` examine the volume, if `BOOTPILOT_FUZZ_FSCK` names it.
-fn fsck(drive: &Drive) {
+/// Has `fsck.exfat` examine the volume, if `BOOTPILOT_FUZZ_FSCK` names it
+/// and an operation has succeeded since it last did. A target calls this
+/// when it is done with an input: the program takes as long as hundreds
+/// of operations do.
+pub fn fsck(drive: &mut Drive) {
     let Some(program) = std::env::var_os("BOOTPILOT_FUZZ_FSCK") else {
         return;
     };
+    if !std::mem::take(&mut drive.unexamined) {
+        return;
+    }
     let path = std::env::temp_dir().join(format!("bootpilot-fuzz-{}.img", std::process::id()));
     let image: Vec<u8> = (DATA_START..DATA_START + DATA_SECTORS)
         .flat_map(|lba| drive.sector(lba))
@@ -811,7 +821,7 @@ fn fsck(drive: &Drive) {
         .expect("running fsck.exfat");
     assert!(
         output.status.success(),
-        "fsck.exfat finds fault with a volume an operation succeeded on:\n{}{}",
+        "fsck.exfat finds fault with a volume operations succeeded on:\n{}{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );

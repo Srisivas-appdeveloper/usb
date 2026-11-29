@@ -87,7 +87,7 @@ pub(super) struct Found {
     /// How much of the file has been written; the rest reads as zeros.
     pub(super) valid_size: u64,
     folder_offset: usize,
-    entries: usize,
+    pub(super) entries: usize,
     pub(super) first_cluster: u32,
     pub(super) contiguous: bool,
 }
@@ -114,6 +114,10 @@ pub struct Volume {
     /// Whether the whole volume has been examined and found consistent
     /// since it was opened or last changed. Nothing is written before.
     sound: Cell<bool>,
+    /// What the volume's boot region and its own files say that the
+    /// specification does not allow, if anything. The volume can be read
+    /// all the same, and is not written to.
+    pub(super) fault: Option<String>,
     /// Set while a change is under way. A change that did not reach its
     /// end leaves the volume to be examined again.
     changing: Cell<bool>,
@@ -182,6 +186,7 @@ impl Volume {
             upcase_clusters: Vec::new(),
             sound: Cell::new(false),
             changing: Cell::new(false),
+            fault: None,
             bitmap: Vec::new(),
             upcase: Vec::new(),
             system_clusters: Vec::new(),
@@ -203,6 +208,59 @@ impl Volume {
                 "the boot sector describes an impossible layout".into(),
             ));
         }
+
+        // The rest of what the boot sector must say. None of it keeps the
+        // volume from being read.
+        let volume_length = u64::from_le_bytes([
+            boot[72], boot[73], boot[74], boot[75], boot[76], boot[77], boot[78], boot[79],
+        ]);
+        let fat_length = u64::from(field(84));
+        volume.fault = [
+            (
+                boot[0..3] != [0xEB, 0x76, 0x90],
+                "its first bytes are not those of exFAT",
+            ),
+            (
+                boot[11..64].iter().any(|&byte| byte != 0),
+                "bytes that must be zero are not",
+            ),
+            (
+                volume_length > region.sectors,
+                "it says the volume is longer than its partition",
+            ),
+            (
+                volume_length < heap_end,
+                "it says the volume ends before its clusters do",
+            ),
+            (boot[110] != 1, "it does not have exactly one FAT"),
+            (
+                fat_length < fat_sectors || volume.fat_offset + fat_length > volume.heap_offset,
+                "the length it gives for the FAT is impossible",
+            ),
+            (boot[104..106] != [0, 1], "it is not of exFAT version 1.0"),
+            (boot[106] & 1 != 0, "it says a second FAT is in use"),
+            (
+                boot[112] > 100 && boot[112] != 0xFF,
+                "it says more than all of the volume is in use",
+            ),
+            (
+                volume.cluster_count > 0xFFFF_FFF5,
+                "it has more clusters than exFAT allows",
+            ),
+        ]
+        .into_iter()
+        .find(|(wrong, _)| *wrong)
+        .map(|(_, what)| format!("the boot sector is not as exFAT requires: {what}"));
+        // The sector after the boot sectors repeats their checksum from
+        // end to end; its first copy was compared above.
+        volume.note_fault(
+            boot[11 * SECTOR..12 * SECTOR]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|copy| u32::from_le_bytes(*copy) != stored),
+            "the copies of the boot region's checksum differ",
+        );
 
         let folder_limit = (MAX_FOLDER_BYTES / volume.cluster_bytes()).max(1) as usize;
         volume.root_clusters = volume.chain(device, field(96), folder_limit)?;
@@ -239,6 +297,10 @@ impl Volume {
                 "the allocation bitmap is too short".into(),
             ));
         }
+        volume.note_fault(
+            bitmap_len != bitmap_needed,
+            "the allocation bitmap is longer than the volume has clusters for",
+        );
         let bitmap_cluster_count = bitmap_needed.div_ceil(volume.cluster_bytes()) as usize;
         volume.bitmap_clusters = volume.chain(device, bitmap_first, bitmap_cluster_count)?;
         if volume.bitmap_clusters.len() < bitmap_cluster_count {
@@ -257,6 +319,10 @@ impl Volume {
                 "the up-case table has an impossible size".into(),
             ));
         }
+        volume.note_fault(
+            !upcase_len.is_multiple_of(2),
+            "the up-case table has half a character at its end",
+        );
         let upcase_cluster_count = upcase_len.div_ceil(volume.cluster_bytes()) as usize;
         let upcase_clusters = volume.chain(device, upcase_first, upcase_cluster_count)?;
         let mut stored = volume.read_clusters(device, &upcase_clusters)?;
@@ -299,6 +365,14 @@ impl Volume {
             ));
         }
         Ok(volume)
+    }
+
+    /// Remembers the first thing found wrong that does not keep the
+    /// volume from being read.
+    fn note_fault(&mut self, wrong: bool, what: &str) {
+        if wrong && self.fault.is_none() {
+            self.fault = Some(what.to_string());
+        }
     }
 
     pub fn cluster_bytes(&self) -> u64 {
@@ -1048,7 +1122,13 @@ impl Volume {
                         .map(|pair| u16::from_le_bytes([pair[0], pair[1]])),
                 );
             }
-            if name_length == 0 || units.len() < name_length {
+            // The name fills its entries from the front; what is left of
+            // the last one is zeros, and the name itself has none.
+            if name_length == 0
+                || units.len() < name_length
+                || units[name_length..].iter().any(|&unit| unit != 0)
+                || units[..name_length].contains(&0)
+            {
                 return Err(ExfatError::Corrupt(
                     "a file's name is not as long as its entry says".into(),
                 ));
@@ -1439,19 +1519,21 @@ impl Volume {
     }
 }
 
+/// Whether exFAT forbids this character in a name.
+pub(super) fn forbidden_in_names(unit: &u16) -> bool {
+    *unit < 0x20
+        || matches!(
+            char::from_u32(u32::from(*unit)),
+            Some('"' | '*' | '/' | ':' | '<' | '>' | '?' | '\\' | '|')
+        )
+}
+
 /// Checks a file name against exFAT's rules and returns it as UTF-16.
 fn validate_name(name: &str) -> Result<Vec<u16>, ExfatError> {
     let units: Vec<u16> = name.encode_utf16().collect();
-    let forbidden = |unit: &u16| {
-        *unit < 0x20
-            || matches!(
-                char::from_u32(u32::from(*unit)),
-                Some('"' | '*' | '/' | ':' | '<' | '>' | '?' | '\\' | '|')
-            )
-    };
     if units.is_empty()
         || units.len() > MAX_NAME_UNITS
-        || units.iter().any(forbidden)
+        || units.iter().any(forbidden_in_names)
         || name.ends_with([' ', '.'])
     {
         return Err(ExfatError::NameInvalid(name.to_string()));

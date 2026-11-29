@@ -1903,3 +1903,96 @@ fn a_folder_with_entries_after_its_end_is_read_but_not_written_to() {
     }
     assert!(before == damaged.stick.sectors(0, damaged.stick.region.sectors));
 }
+
+#[test]
+fn what_fsck_would_fault_is_read_and_not_written_to() {
+    // Each of these is a volume that reads without trouble and that
+    // fsck.exfat finds fault with. They were found by having that program
+    // judge every volume the fuzz targets changed.
+    type Change = fn(&mut Damaged);
+    let changes: [(&str, Change); 9] = [
+        ("longer than its partition", |damaged| {
+            damaged.edit_boot(|boot| boot[72..80].copy_from_slice(&(1u64 << 30).to_le_bytes()))
+        }),
+        ("version 1.0", |damaged| {
+            damaged.edit_boot(|boot| boot[104] = 5)
+        }),
+        ("exactly one FAT", |damaged| {
+            damaged.edit_boot(|boot| boot[110] = 2)
+        }),
+        ("must be zero", |damaged| {
+            damaged.edit_boot(|boot| boot[40] = 1)
+        }),
+        ("copies of the boot region's checksum", |damaged| {
+            let mut sector = damaged.stick.sectors(11, 1);
+            sector[300] ^= 1;
+            damaged.stick.put(11, &sector);
+        }),
+        ("2 allocation bitmaps", |damaged| {
+            damaged.edit_root(|root| {
+                let end = root
+                    .chunks(ENTRY_LEN)
+                    .position(|entry| entry[0] == 0)
+                    .unwrap();
+                let bitmap: Vec<u8> = root[ENTRY_LEN..2 * ENTRY_LEN].to_vec();
+                root[end * ENTRY_LEN..(end + 1) * ENTRY_LEN].copy_from_slice(&bitmap);
+            })
+        }),
+        ("a kind (0xc1) that does not belong", |damaged| {
+            damaged.edit_root(|root| {
+                let end = root
+                    .chunks(ENTRY_LEN)
+                    .position(|entry| entry[0] == 0)
+                    .unwrap();
+                root[end * ENTRY_LEN] = ENTRY_NAME;
+            })
+        }),
+        ("not as long as its entry says", |damaged| {
+            // victim.iso is said to be called victim.is: a letter is left
+            // over in its name's entry.
+            damaged.edit_file(|stream| stream[3] -= 1)
+        }),
+        ("different number of entries", |damaged| {
+            // The file is given a second, empty entry for its name.
+            damaged.edit_root(|root| {
+                let file = root
+                    .chunks(ENTRY_LEN)
+                    .position(|entry| entry[0] == ENTRY_FILE)
+                    .unwrap();
+                root[file * ENTRY_LEN + 1] += 1;
+                let extra = (file + 3) * ENTRY_LEN;
+                root[extra..extra + ENTRY_LEN].fill(0);
+                root[extra] = ENTRY_NAME;
+            })
+        }),
+    ];
+    for (why, change) in changes {
+        let mut damaged = Damaged::new();
+        change(&mut damaged);
+        let before = damaged.stick.sectors(0, damaged.stick.region.sectors);
+        let mut volume = match Volume::open(&mut damaged.stick.device, damaged.stick.region) {
+            Ok(volume) => volume,
+            // The two about a file's name make its folder unreadable.
+            Err(ExfatError::Corrupt(problem)) => {
+                assert!(problem.contains(why), "{why}: {problem}");
+                continue;
+            }
+            Err(other) => panic!("{why}: {other:?}"),
+        };
+        let device = &mut damaged.stick.device;
+        let refused = |result: Result<(), ExfatError>| match result {
+            Err(ExfatError::Damaged(problem) | ExfatError::Corrupt(problem)) => {
+                assert!(problem.contains(why), "{why}: {problem}")
+            }
+            other => panic!("{why}: {other:?}"),
+        };
+        refused(volume.verify(device));
+        refused(volume.allocate(device, None, "new.iso", 10).map(drop));
+        refused(volume.delete(device, None, "victim.iso"));
+        refused(volume.create_folder(device, "New", NOW));
+        assert!(
+            before == damaged.stick.sectors(0, damaged.stick.region.sectors),
+            "{why}: the volume was written to"
+        );
+    }
+}

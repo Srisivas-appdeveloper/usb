@@ -17,8 +17,10 @@
 //!   use in the allocation bitmap, and belongs to nothing else, the
 //!   volume's own structures included.
 //!
-//! The boot region and its checksum, the allocation bitmap and the
-//! up-case table are checked when the volume is opened.
+//! The boot region's checksum, the allocation bitmap and the up-case table
+//! are checked when the volume is opened. What else the boot sector must
+//! say is looked at then too, and held against the volume here: it can be
+//! read with a boot sector that breaks the rules, and is not written to.
 //!
 //! Clusters that are marked as in use and belong to nothing are let pass.
 //! They are what a copy leaves behind when the drive is pulled out at the
@@ -28,8 +30,11 @@
 
 use bootpilot_usbio::BlockDevice;
 
-use super::volume::{to_runs, Found, Run, Volume};
-use super::{read_sectors, ExfatError, ENTRY_LEN, FAT_END_OF_CHAIN, FIRST_CLUSTER};
+use super::volume::{forbidden_in_names, to_runs, Found, Run, Volume};
+use super::{
+    read_sectors, ExfatError, ENTRY_BITMAP, ENTRY_FILE, ENTRY_IN_USE, ENTRY_LABEL, ENTRY_LEN,
+    ENTRY_UPCASE, FAT_END_OF_CHAIN, FIRST_CLUSTER,
+};
 use crate::SECTOR;
 
 /// How much folder data is read before the examination gives up: enough
@@ -117,6 +122,9 @@ impl Volume {
         device: &mut dyn BlockDevice,
         mut items: Option<&mut Vec<Item>>,
     ) -> Result<(), ExfatError> {
+        if let Some(fault) = &self.fault {
+            return Err(ExfatError::Corrupt(fault.clone()));
+        }
         let mut claims = Claims {
             bits: vec![0; (self.cluster_count as usize).div_ceil(8)],
         };
@@ -162,6 +170,7 @@ impl Volume {
         }];
         while let Some(folder) = waiting.pop() {
             let data = self.read_entries(device, &folder.clusters, &mut budget)?;
+            check_kinds(&data, folder.depth == 0, &folder.path)?;
             for found in self.scan(&data)? {
                 let path = if folder.path.is_empty() {
                     found.info.name.clone()
@@ -213,6 +222,14 @@ impl Volume {
     ) -> Result<Vec<Run>, ExfatError> {
         let bad = |why: &str| ExfatError::Corrupt(format!("{path} {why}"));
         let size = found.info.size;
+        // Two entries and those of the name, fifteen characters each: no
+        // more, or what follows the name would be taken for part of it.
+        if found.entries != 2 + found.units.len().div_ceil(15) {
+            return Err(bad("has a different number of entries than its name needs"));
+        }
+        if found.units.iter().any(forbidden_in_names) {
+            return Err(bad("has a character in its name that exFAT does not allow"));
+        }
         if self.name_hash(&found.units) != found.name_hash {
             return Err(bad("is recorded with the wrong name hash"));
         }
@@ -374,6 +391,45 @@ impl FatWindow {
             self.data[at + 3],
         ]))
     }
+}
+
+/// Checks that a folder holds only entries of kinds that belong in it:
+/// files and folders anywhere; in the top folder also one allocation
+/// bitmap, one up-case table, at most one volume label and a volume GUID.
+/// An entry of another kind, or a piece of a file's entries with no file
+/// before it, is something no program agrees on what to do with.
+fn check_kinds(data: &[u8], top: bool, path: &str) -> Result<(), ExfatError> {
+    const VOLUME_GUID: u8 = 0xA0;
+    let place = if top { "the top folder" } else { path };
+    let (mut bitmaps, mut tables, mut labels) = (0, 0, 0);
+    let entries = data.as_chunks::<ENTRY_LEN>().0;
+    let mut index = 0;
+    while index < entries.len() {
+        let entry = &entries[index];
+        index += 1;
+        match entry[0] {
+            0 => break,
+            kind if kind & ENTRY_IN_USE == 0 => {}
+            // A file's further entries were checked with it.
+            ENTRY_FILE => index += usize::from(entry[1]),
+            ENTRY_BITMAP if top => bitmaps += 1,
+            ENTRY_UPCASE if top => tables += 1,
+            ENTRY_LABEL if top => labels += 1,
+            VOLUME_GUID if top => {}
+            kind => {
+                return Err(ExfatError::Corrupt(format!(
+                    "{place} holds an entry of a kind ({kind:#04x}) that does not belong there"
+                )))
+            }
+        }
+    }
+    if top && (bitmaps != 1 || tables != 1 || labels > 1) {
+        return Err(ExfatError::Corrupt(format!(
+            "the top folder holds {bitmaps} allocation bitmaps, {tables} up-case tables and \
+             {labels} volume labels"
+        )));
+    }
+    Ok(())
 }
 
 fn pairs(runs: &[Run]) -> Vec<(u32, u32)> {
