@@ -840,9 +840,20 @@ impl Volume {
     }
 
     /// Checks that a file about to be freed claims none of the clusters of
-    /// the folder it is in. Freeing those would hand the folder's own
-    /// entries to the next file written.
+    /// the folder it is in, and only clusters that are marked as in use.
+    /// Freeing the folder's would hand its entries to the next file
+    /// written; clusters marked as free may be the very ones the file's
+    /// new contents were just given.
     fn check_apart(&self, runs: &[Run], dir: &Dir, name: &str) -> Result<(), ExfatError> {
+        let free = runs
+            .iter()
+            .flat_map(|run| run.first..run.first + run.clusters)
+            .any(|cluster| !self.is_used(cluster - FIRST_CLUSTER));
+        if free {
+            return Err(ExfatError::Corrupt(format!(
+                "{name} is recorded with clusters that are marked as free"
+            )));
+        }
         let shared = dir.clusters.iter().any(|&cluster| {
             runs.iter()
                 .any(|run| cluster >= run.first && cluster - run.first < run.clusters)

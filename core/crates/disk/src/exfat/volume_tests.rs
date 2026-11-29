@@ -1576,3 +1576,22 @@ fn a_file_that_claims_the_clusters_of_its_own_folder_is_not_freed() {
     ));
     assert!(before == damaged.stick.sectors(0, damaged.stick.region.sectors));
 }
+
+#[test]
+fn a_file_that_claims_free_clusters_is_not_freed_or_replaced() {
+    // The file is said to start where nothing has been allocated.
+    let mut damaged = Damaged::new();
+    damaged.edit_file(|stream| stream[20..24].copy_from_slice(&900u32.to_le_bytes()));
+    let before = damaged.stick.sectors(0, damaged.stick.region.sectors);
+    let mut volume = damaged.stick.open();
+    let device = &mut damaged.stick.device;
+    assert!(matches!(
+        volume.delete(device, None, "victim.iso"),
+        Err(ExfatError::Corrupt(_))
+    ));
+    assert!(matches!(
+        volume.write_file(device, None, "victim.iso", b"new", NOW),
+        Err(ExfatError::Corrupt(_))
+    ));
+    assert!(before == damaged.stick.sectors(0, damaged.stick.region.sectors));
+}
