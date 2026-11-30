@@ -137,7 +137,17 @@ class WindowsImage:
             raise Failed("the volume did not come back after attaching")
 
     def detach(self):
-        self.diskpart([f'select vdisk file="{self.path}"', "detach vdisk"])
+        # diskpart itself has been seen to crash here on Windows Server
+        # 2022. The volume is gone or it is not; that is what counts.
+        for attempt in range(3):
+            try:
+                self.diskpart([f'select vdisk file="{self.path}"', "detach vdisk"])
+            except Failed as failure:
+                print(f"NOTE: {failure}", flush=True)
+                time.sleep(3)
+            if not self.root.exists():
+                return
+        raise Failed("the VHD could not be detached")
 
     def native_extras(self):
         """What only Windows does to a volume."""

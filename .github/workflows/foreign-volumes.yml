@@ -23,6 +23,10 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      rounds:
+        description: How many volumes each job makes and tests, one after the other
+        default: "1"
 
 permissions:
   contents: read
@@ -64,4 +68,7 @@ jobs:
           else
             [ "$variant" = small-clusters ] && variant=bare-4k
           fi
-          python tools/foreign-volumes/test.py "$tool" "$RUNNER_TEMP/foreign" "$variant"
+          for round in $(seq "${{ inputs.rounds || 1 }}"); do
+            rm -rf "$RUNNER_TEMP/foreign"
+            python tools/foreign-volumes/test.py "$tool" "$RUNNER_TEMP/foreign" "$variant"
+          done
