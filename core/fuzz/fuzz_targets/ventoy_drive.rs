@@ -9,7 +9,7 @@ use bootpilot_fuzz::{
     add_file, damage, fsck, name, repair_checksums, size, ventoy_base, Drive, Input, Map, Watch,
     DATA_SECTORS, DATA_START, SECTOR,
 };
-use bootpilot_jobs::multiboot::{delete_image, move_images, read_library};
+use bootpilot_jobs::multiboot::{delete_image, glance_library, move_images, read_library};
 use bootpilot_ventoy::library;
 use libfuzzer_sys::fuzz_target;
 
@@ -71,6 +71,7 @@ fuzz_target!(|data: &[u8]| {
         match input.byte() % 5 {
             0 => {
                 let _ = read_library(&mut drive, &mut |_| {});
+                let _ = glance_library(&mut drive);
             }
             1 => {
                 // The steps of the job that adds an image. Once the image

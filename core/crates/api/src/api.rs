@@ -548,7 +548,9 @@ pub fn start_plan(
             jobs::JobError::new(jobs::ErrorCode::UnsupportedDevice, reason.message()).into(),
         );
     }
-    let library = multiboot::read_library(device.as_mut(), &mut drive_check_watcher())?;
+    // What the plan would do is decided at a glance. The job reads all of
+    // the drive's folders before it writes, and shows that it does.
+    let library = multiboot::glance_library(device.as_mut())?;
     let context = plan::Context {
         image: Some(plan::ImageFacts {
             name: image_name.clone(),

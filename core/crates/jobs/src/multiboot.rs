@@ -584,7 +584,19 @@ pub fn read_library(
     device: &mut dyn BlockDevice,
     watch: &mut dyn FnMut(Progress),
 ) -> Result<LibraryState, JobError> {
-    match library::list(device, watch) {
+    library_state(library::list(device, watch))
+}
+
+/// Looks for a Ventoy library on a drive without reading all of its
+/// folders, for deciding what a plan would do to the drive. Damage and
+/// lost space are not looked for: the job that carries the plan out
+/// examines the drive before it writes.
+pub fn glance_library(device: &mut dyn BlockDevice) -> Result<LibraryState, JobError> {
+    library_state(library::glance(device))
+}
+
+fn library_state(found: Result<library::Library, LibraryError>) -> Result<LibraryState, JobError> {
+    match found {
         Ok(found) => Ok(LibraryState::Ready(found)),
         Err(LibraryError::NotVentoy(_)) => Ok(LibraryState::NotVentoy),
         Err(LibraryError::GptVentoy) => Ok(LibraryState::Unsupported(GPT_UNSUPPORTED.to_string())),
@@ -1475,6 +1487,15 @@ mod tests {
             .unwrap()
             .to_string()
             .contains("also belongs to something else"));
+        // A glance, which decides what a plan would do, does not look
+        // for damage. The job that follows does, as seen below.
+        let LibraryState::Ready(glanced) =
+            glance_library(bench.device(Faults::default()).as_mut()).unwrap()
+        else {
+            panic!("the drive was not recognised")
+        };
+        assert_eq!(glanced.damage, None);
+        assert_eq!(glanced.images, found.images);
 
         // Nothing that writes is carried out, whichever part of the drive
         // it concerns.

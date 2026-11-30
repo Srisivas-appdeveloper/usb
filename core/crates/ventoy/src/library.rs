@@ -170,7 +170,16 @@ pub fn list(
     watch: &mut dyn FnMut(Progress),
 ) -> Result<Library, LibraryError> {
     let volume = open(device)?;
-    describe(device, &volume, watch)
+    describe(device, &volume, Some(watch))
+}
+
+/// Lists the images of a Ventoy drive like [`list`], without reading all
+/// of its folders: damage and lost space are not looked for, and both are
+/// reported as absent. For deciding what to do with a drive, where what
+/// is then done examines the drive itself before it writes.
+pub fn glance(device: &mut dyn BlockDevice) -> Result<Library, LibraryError> {
+    let volume = open(device)?;
+    describe(device, &volume, None)
 }
 
 /// Checks that an image of `image_bytes` called `name` can be added to an
@@ -187,7 +196,7 @@ pub fn check_add(
     watch: &mut dyn FnMut(Progress),
 ) -> Result<(), LibraryError> {
     examine(device, volume, watch)?;
-    let found = describe(device, volume, watch)?;
+    let found = describe(device, volume, Some(watch))?;
     if let Some(problem) = found.config_problem {
         return Err(LibraryError::Config(problem));
     }
@@ -220,7 +229,7 @@ pub fn delete(
         return Err(ExfatError::NotFound(name.to_string()).into());
     }
     volume.delete(device, Some(IMAGES_FOLDER), name)?;
-    describe(device, &volume, watch)
+    describe(device, &volume, Some(watch))
 }
 
 /// Moves every image in the top folder into the images folder and limits
@@ -236,7 +245,7 @@ pub fn move_loose(
     // Everything that could stop the move is found out before the first
     // write: the move is made as a whole or not begun.
     examine(device, &volume, watch)?;
-    let found = describe(device, &volume, watch)?;
+    let found = describe(device, &volume, Some(watch))?;
     if let Some(problem) = found.config_problem {
         return Err(LibraryError::Config(problem));
     }
@@ -281,7 +290,7 @@ pub fn move_loose(
         volume.move_into(device, &image.name, IMAGES_FOLDER)?;
     }
     finish(device, &mut volume, &pending, now)?;
-    describe(device, &volume, watch)
+    describe(device, &volume, Some(watch))
 }
 
 /// Makes a drive ready to take an image: checks that Ventoy's settings
@@ -379,7 +388,7 @@ fn config_reserve(volume: &Volume, config: Option<&[u8]>) -> u64 {
 fn describe(
     device: &mut dyn BlockDevice,
     volume: &Volume,
-    watch: &mut dyn FnMut(Progress),
+    watch: Option<&mut dyn FnMut(Progress)>,
 ) -> Result<Library, LibraryError> {
     let hidden = |file: &FileInfo| file.name.starts_with('.');
     let top = volume.list(device, None)?;
@@ -410,10 +419,11 @@ fn describe(
     // The examination every change starts with, made here so that the
     // user hears of damage when the drive is looked at, not when a copy
     // is refused.
-    let (damage, lost_bytes) = match examine(device, volume, watch) {
-        Ok(checked) => (None, checked.lost_bytes),
-        Err(ExfatError::Device(error)) => return Err(error.into()),
-        Err(problem) => (Some(problem), 0),
+    let (damage, lost_bytes) = match watch.map(|watch| examine(device, volume, watch)) {
+        None => (None, 0),
+        Some(Ok(checked)) => (None, checked.lost_bytes),
+        Some(Err(ExfatError::Device(error))) => return Err(error.into()),
+        Some(Err(problem)) => (Some(problem), 0),
     };
 
     let cluster = volume.cluster_bytes();
