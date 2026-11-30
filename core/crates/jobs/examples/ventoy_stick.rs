@@ -6,13 +6,16 @@
 //!     ventoy_stick make   STICK.img SIZE_MIB VENTOY.tar.gz IMAGE.iso [NAME]
 //!     ventoy_stick add    STICK.img IMAGE.iso [NAME]
 //!     ventoy_stick delete STICK.img NAME
+//!     ventoy_stick move   STICK.img
 //!     ventoy_stick list   STICK.img
 //!
 //! `make` creates the image file, sets it up as a multiboot drive and
 //! copies the first image; `add` copies one more, the way further images
-//! are added in the app. NAME is the file name on the stick and defaults to
-//! the image's own. A refused or failed command prints `error CODE: why`
-//! and exits with status 1.
+//! are added in the app; `delete` removes one from the images folder;
+//! `move` moves the images in the top folder into the images folder, as
+//! the app does when the user agrees to it. NAME is the file name on the
+//! stick and defaults to the image's own. A refused or failed command
+//! prints `error CODE: why` and exits with status 1.
 
 use std::fs::File;
 use std::path::Path;
@@ -31,6 +34,7 @@ const USAGE: &str = "usage:
   ventoy_stick make   STICK.img SIZE_MIB VENTOY.tar.gz IMAGE.iso [NAME]
   ventoy_stick add    STICK.img IMAGE.iso [NAME]
   ventoy_stick delete STICK.img NAME
+  ventoy_stick move   STICK.img
   ventoy_stick list   STICK.img";
 
 fn main() -> ExitCode {
@@ -44,6 +48,7 @@ fn main() -> ExitCode {
             copy(stick, image, name.first().copied(), None)
         }
         ["delete", stick, name] => delete(stick, name),
+        ["move", stick] => move_images(stick),
         ["list", stick] => list(stick),
         _ => Err(USAGE.to_string()),
     };
@@ -131,26 +136,59 @@ fn copy(
 
 fn delete(stick: &str, name: &str) -> Result<(), String> {
     let mut device = open_stick(stick)?;
-    let left = multiboot::delete_image(&mut device, name).map_err(|error| describe(&error))?;
+    let left = multiboot::delete_image(&mut device, name, &mut |_| {})
+        .map_err(|error| describe(&error))?;
     println!("deleted {name}; {} bytes free", left.free_bytes);
     Ok(())
 }
 
+fn move_images(stick: &str) -> Result<(), String> {
+    let mut device = open_stick(stick)?;
+    let now = multiboot::move_images(&mut device, &mut |_| {}).map_err(|error| describe(&error))?;
+    println!("moved; {} images in the folder", now.images.len());
+    Ok(())
+}
+
 /// Prints what the app would know about the drive: `state` and, for a
-/// drive it can manage, `free`, `total` and one `image SIZE NAME` line per
-/// image.
+/// drive it can manage, how its space is used (`free`, `room` for one more
+/// image, `images`, `other`, `lost`, `total`, all in bytes), whether the boot
+/// `menu` is `limited` to the images folder or shows the `whole-drive`,
+/// one `image SIZE NAME` line per image in the folder and one
+/// `loose SIZE NAME` line per image outside it. A `damage` line says what
+/// is inconsistent about the file system, if anything is.
 fn list(stick: &str) -> Result<(), String> {
     let mut device = open_stick(stick)?;
-    match multiboot::read_library(&mut device).map_err(|error| describe(&error))? {
+    match multiboot::read_library(&mut device, &mut |_| {}).map_err(|error| describe(&error))? {
         LibraryState::NotVentoy => println!("state not-ventoy"),
         LibraryState::Unsupported(why) => println!("state unsupported\nwhy {why}"),
         LibraryState::Unreadable(why) => println!("state unreadable\nwhy {why}"),
         LibraryState::Ready(library) => {
             println!("state ready");
             println!("free {}", library.free_bytes);
+            println!("room {}", library.room_bytes);
+            println!("images {}", library.images_bytes);
+            println!("other {}", library.other_bytes);
+            println!("lost {}", library.lost_bytes);
             println!("total {}", library.total_bytes);
+            println!(
+                "menu {}",
+                if library.menu_limited {
+                    "limited"
+                } else {
+                    "whole-drive"
+                }
+            );
+            if let Some(problem) = library.config_problem {
+                println!("settings-problem {problem}");
+            }
+            if let Some(problem) = library.damage {
+                println!("damage {problem}");
+            }
             for image in library.images {
                 println!("image {} {}", image.size, image.name);
+            }
+            for image in library.loose {
+                println!("loose {} {}", image.size, image.name);
             }
         }
     }

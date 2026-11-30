@@ -1,5 +1,6 @@
 //! Text that reaches the core from outside: a link captured on a web page,
-//! a search typed into the laptop advisor, the name of a file.
+//! a search typed into the laptop advisor, the name of a file, and the
+//! settings file found on a Ventoy drive.
 #![no_main]
 
 use std::sync::OnceLock;
@@ -7,6 +8,7 @@ use std::sync::OnceLock;
 use bootpilot_catalog::Catalog;
 use bootpilot_disk::exfat;
 use bootpilot_plan::advisor::Advisor;
+use bootpilot_ventoy::config;
 use libfuzzer_sys::fuzz_target;
 
 static DATA: OnceLock<(Catalog, Advisor)> = OnceLock::new();
@@ -18,6 +20,15 @@ fuzz_target!(|data: &[u8]| {
             Advisor::bundled().expect("the bundled laptop list"),
         )
     });
+    // A settings file is changed or refused. One that was changed says
+    // what it should and is left alone the next time.
+    if let Ok(Some(changed)) = config::with_search_root(Some(data), "/BootPilot") {
+        assert_eq!(
+            config::with_search_root(Some(&changed), "/BootPilot"),
+            Ok(None)
+        );
+    }
+
     let Ok(text) = std::str::from_utf8(data) else {
         return;
     };

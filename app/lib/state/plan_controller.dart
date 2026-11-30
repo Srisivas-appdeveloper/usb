@@ -64,7 +64,8 @@ class PlanController extends ChangeNotifier {
             drive?.product,
             drive?.capacityBytes,
             library?.images.length,
-            library?.freeBytes,
+            library?.loose.length,
+            library?.roomBytes,
             drive?.multibootUnsupported,
             drive?.libraryProblem,
             onPhone?.bytes,
@@ -95,7 +96,8 @@ class PlanController extends ChangeNotifier {
                   '${drive.capacityRounded}',
               capacityBytes: drive.capacityBytes,
               multibootImages: library?.images.length,
-              multibootFreeBytes: library?.freeBytes,
+              multibootLooseImages: library?.loose.length ?? 0,
+              multibootRoomBytes: library?.roomBytes,
               multibootUnmanaged:
                   drive.multibootUnsupported != null ||
                   drive.libraryProblem != null,

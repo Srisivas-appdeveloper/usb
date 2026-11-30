@@ -7,6 +7,7 @@ export '../bridge/api.dart'
         CatalogKind,
         ConfirmPrompt,
         DeviceReport,
+        DriveCheck,
         DownloadEvent,
         DownloadState,
         DownloadedFile,
@@ -28,6 +29,11 @@ export '../bridge/api.dart'
 /// can be tested without the native library.
 abstract interface class CoreApi {
   Future<bridge.DeviceReport> probeUsb(int usbFd);
+
+  /// How far the core has come reading the folders of a drive, whenever
+  /// it reads them: when a drive is checked, and before an image is
+  /// deleted or moved.
+  Stream<bridge.DriveCheck> driveCheckEvents();
 
   /// The plan for an image and a kind of drive, as plan.json. A null
   /// [catalogId] stands for a file of the user's own. Throws if the
@@ -68,6 +74,10 @@ abstract interface class CoreApi {
     required int usbFd,
     required String name,
   });
+
+  /// Moves the images in the top folder of a multiboot drive into its
+  /// images folder, by renaming them, and returns what the drive holds.
+  Future<bridge.Library> moveLibraryImages({required int usbFd});
 
   /// The Ventoy release multiboot drives are set up with.
   bridge.VentoyRelease ventoyRelease();
@@ -116,6 +126,9 @@ class RustCoreApi implements CoreApi {
       bridge.probeUsb(usbFd: usbFd);
 
   @override
+  Stream<bridge.DriveCheck> driveCheckEvents() => bridge.driveCheckEvents();
+
+  @override
   Future<String> makePlan({String? catalogId, required bridge.PlanMode mode}) =>
       bridge.makePlan(catalogId: catalogId, mode: mode);
 
@@ -161,6 +174,10 @@ class RustCoreApi implements CoreApi {
     required int usbFd,
     required String name,
   }) => bridge.deleteLibraryImage(usbFd: usbFd, name: name);
+
+  @override
+  Future<bridge.Library> moveLibraryImages({required int usbFd}) =>
+      bridge.moveLibraryImages(usbFd: usbFd);
 
   @override
   bridge.VentoyRelease ventoyRelease() => bridge.ventoyRelease();

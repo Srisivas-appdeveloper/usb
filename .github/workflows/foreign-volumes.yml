@@ -1,0 +1,74 @@
+name: Volumes made by Windows and macOS
+
+# Before the exFAT driver changes a volume it examines all of it and
+# refuses one that contradicts itself. That examination was written
+# against the specification and against Linux's checker. These jobs hold
+# it against the volumes people actually have: on GitHub's Windows and
+# macOS runners, the system formats a disk image as exFAT and fills it
+# through its own driver (some thousands of files, long and non-ASCII
+# names, deleted files, files in pieces, and what the system puts on a
+# volume without being asked). Then, see tools/foreign-volumes/test.py:
+#
+# * the driver's examination must pass the volume: a refusal here is a
+#   fault of the examination;
+# * the driver adds, replaces and deletes files, among them files the
+#   system wrote;
+# * the system mounts the volume again: its own checker (chkdsk,
+#   fsck_exfat) must find nothing wrong, every file the driver did not
+#   touch must have the contents it had, and the added ones must read
+#   back whole;
+# * the system writes to the volume again and the driver examines that.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: How many volumes each job makes and tests, one after the other
+        default: "1"
+
+permissions:
+  contents: read
+
+jobs:
+  foreign:
+    name: ${{ matrix.os }}, ${{ matrix.variant }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, macos-15, macos-26]
+        variant: [mbr, gpt-128k, small-clusters]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Build the driver's command-line tool
+        working-directory: core
+        run: cargo build --locked --release -p bootpilot_disk --example exfat_image
+      - name: Make a volume, change it with the driver, give it back
+        shell: bash
+        env:
+          # The test prints file names in several scripts.
+          PYTHONUTF8: "1"
+          # The volume must hold what the system adds by itself. Windows
+          # Server 2022 on these runners does not make its System Volume
+          # Information folder on a new volume; 2025 does.
+          BOOTPILOT_EXPECT_SYSTEM_MADE: ${{ matrix.os == 'windows-2022' && '0' || '1' }}
+        run: |
+          variant="${{ matrix.variant }}"
+          tool=core/target/release/examples/exfat_image
+          if [ "$RUNNER_OS" = Windows ]; then
+            tool="$tool.exe"
+            [ "$variant" = small-clusters ] && variant=mbr-4k
+          else
+            [ "$variant" = small-clusters ] && variant=bare-4k
+          fi
+          for round in $(seq "${{ inputs.rounds || 1 }}"); do
+            rm -rf "$RUNNER_TEMP/foreign"
+            python tools/foreign-volumes/test.py "$tool" "$RUNNER_TEMP/foreign" "$variant"
+          done

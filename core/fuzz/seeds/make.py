@@ -56,6 +56,14 @@ damages["entry4_both"] = bytes([2, 5, 4, 4]) + u64(4) + bytes([5, 4, 6]) + u64(4
 SIZE = bytes([0]) + u32(20000)  # a size that fits
 NEW, A, C, D = 3, 0, 1, 2  # names, as `name()` numbers them
 
+# The entries of the two folders, which come after those of the files.
+for entry in range(13, 22):
+    for field in (3, 4, 5, 6):
+        damages[f"entry{entry}_{field}"] = bytes([1, 5, entry, field]) + u64(5)
+
+F, IMAGES, SETTINGS_FOLDER, SETTINGS = 6, 7, 8, 9  # more names
+IN_IMAGES, IN_SETTINGS, IN_TOP = bytes([0]), bytes([1]), bytes([2])  # `folder()`
+
 # exfat_volume: list, delete a.iso, add new.iso, delete d.iso, free space,
 # reopen, add new.iso again, list.
 exfat_ops = (
@@ -63,10 +71,25 @@ exfat_ops = (
 )
 for name, damage in damages.items():
     write("exfat_volume", name, REPAIR_ALL + damage + exfat_ops)
+# The same volume used through its folders: list the images folder, read
+# and rewrite the settings, add an image to the folder, move a.iso into
+# it, delete the image that was there, make a folder.
+folder_ops = (
+    bytes([6]) + IN_IMAGES
+    + bytes([10]) + IN_SETTINGS + bytes([SETTINGS])
+    + bytes([11]) + IN_SETTINGS + bytes([SETTINGS, 3])
+    + bytes([7]) + IN_IMAGES + bytes([NEW]) + SIZE
+    + bytes([12, A]) + IN_IMAGES
+    + bytes([8]) + IN_IMAGES + bytes([F])
+    + bytes([9, NEW])
+)
+for name, damage in damages.items():
+    write("exfat_volume", f"folders_{name}", REPAIR_ALL + damage + folder_ops)
 
 # ventoy_drive: the same damage, then damage outside the volume, then
 # read the library, delete c.iso, add new.iso, list, delete d.iso.
-ventoy_ops = bytes([0, 2, C, 1, NEW]) + SIZE + bytes([3, 2, D, 0])
+# Then the images folder: delete the image in it, move the others in.
+ventoy_ops = bytes([0, 2, C, 1, NEW]) + SIZE + bytes([3, 2, D, 0, 2, F, 4, 3])
 for name, damage in damages.items():
     write("ventoy_drive", name, REPAIR_ALL + damage + bytes([0]) + ventoy_ops)
 # Damage to the partition table: each number of its first two entries
@@ -196,6 +219,9 @@ for index, plan in enumerate(
             0x17: u64(2_000_000_000) + u64(32_000_000_000) + u32(2) + u64(3_000_000_000),
         }[shape]
         write("plan", f"plan{index}_{shape:02x}", bytes([shape]) + context + plan.encode())
+    # A multiboot drive with one image in its folder and three outside it.
+    older = u64(2_000_000_000) + u64(32_000_000_000) + u32(3 << 16 | 1) + u64(3_000_000_000)
+    write("plan", f"plan{index}_older", bytes([0x17]) + older + plan.encode())
 
 for index, text in enumerate(
     [
@@ -205,6 +231,14 @@ for index, text in enumerate(
         "lenvo thinkpd t14s",
         "ubuntu-26.04.1-desktop-amd64.iso",
         '{"schema":1,"checked":"2026-01-01","entries":[]}',
+        # Settings files as found on a Ventoy drive.
+        '{ "control": [ { "VTOY_MENU_TIMEOUT": "10" }, { "VTOY_DEFAULT_SEARCH_ROOT": "/ISO" } ] }',
+        '{"control":[{"VTOY_DEFAULT_SEARCH_ROOT":"/BootPilot"}]}',
+        '{ "theme": { "file": "/ventoy/theme.txt", "gfxmode": "1920x1080" },\n'
+        '  "control_uefi": [ { "VTOY_DEFAULT_SEARCH_ROOT": "/A" } ],\n'
+        '  "menu_alias": [ { "image": "/a b.iso", "alias": "x \\" y" } ], "n": [1, 2.5, true, null] }',
+        '{ "control": { "VTOY_DEFAULT_SEARCH_ROOT": "/ISO" }, "control": [] }',
+        "\ufeff{}",
     ]
 ):
     write("text_inputs", f"text{index}", text.encode())

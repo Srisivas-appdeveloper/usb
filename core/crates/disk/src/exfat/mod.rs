@@ -1,15 +1,18 @@
 //! The exFAT filesystem, as far as a multiboot drive needs it: create an
-//! empty volume, and list, add and delete files in its top folder.
+//! empty volume, and list, add, delete and move files in its top folder and
+//! the folders directly inside it.
 //!
 //! Follows Microsoft's published exFAT file system specification. Sizes
 //! and offsets inside a volume are in 512-byte sectors.
 
+mod check;
 mod format;
 mod upcase;
 mod volume;
 
+pub use check::{Checked, Item, Kind, Progress};
 pub use format::{capacity_when_empty, format, FormatOptions};
-pub use volume::{check_name, Allocation, Extent, FileInfo, Volume};
+pub use volume::{check_name, Allocation, Extent, FileInfo, Volume, MAX_FOLDER_BYTES};
 
 use bootpilot_usbio::{BlockDevice, DeviceError};
 use thiserror::Error;
@@ -41,8 +44,26 @@ pub enum ExfatError {
     NameExists(String),
     #[error("there is no file named \"{0}\"")]
     NotFound(String),
-    #[error("the drive's top folder has no room for another file")]
+    #[error("the folder has no room for another file")]
     DirectoryFull,
+    #[error("\"{0}\" is a file, not a folder")]
+    NotAFolder(String),
+    #[error("\"{0}\" is a folder, not a file")]
+    NotAFile(String),
+    /// The volume contradicts itself somewhere. Nothing is written to it.
+    #[error("the drive's file system is inconsistent: {0}")]
+    Damaged(String),
+    /// The volume could not be examined to the end.
+    #[error("the drive's file system could not be checked: {0}")]
+    Unchecked(String),
+    /// The volume has more folders than are read before a change.
+    #[error(
+        "the drive has too many folders to check: reading them all, which comes before \
+         every change, stops at {limit} bytes of folders"
+    )]
+    TooManyFolders { limit: u64 },
+    #[error("\"{name}\" is {size} bytes, more than the {limit} bytes that can be handled")]
+    TooLarge { name: String, size: u64, limit: u64 },
     #[error("an empty file cannot be added")]
     EmptyFile,
 }

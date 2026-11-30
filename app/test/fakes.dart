@@ -39,14 +39,43 @@ DeviceReport report({
   multibootUnsupported: multibootUnsupported,
 );
 
-/// A multiboot drive holding two images.
+/// A multiboot drive holding two images in its images folder.
 const library = Library(
+  folder: 'BootPilot',
   images: [
     LibraryItem(name: 'ubuntu.iso', bytes: 6200000000),
     LibraryItem(name: 'Win11.iso', bytes: 5800000000),
   ],
+  loose: [],
+  imagesBytes: 12000000000,
+  otherBytes: 0,
   freeBytes: 18700000000,
+  roomBytes: 18700000000,
   totalBytes: 30700000000,
+  lostBytes: 0,
+);
+
+const looseNotice =
+    '2 images are outside the BootPilot folder. The boot menu lists them for '
+    'now; once the folder is in use it shows only the folder. Moving them '
+    'into the folder renames them; nothing is copied or deleted.';
+
+/// A multiboot drive from before the images folder: two images in its top
+/// folder, and files of the user's beside them.
+const olderLibrary = Library(
+  folder: 'BootPilot',
+  images: [],
+  loose: [
+    LibraryItem(name: 'mint.iso', bytes: 2900000000),
+    LibraryItem(name: 'rescue.img', bytes: 800000000),
+  ],
+  looseNotice: looseNotice,
+  imagesBytes: 0,
+  otherBytes: 9100000000,
+  freeBytes: 21600000000,
+  roomBytes: 21599000000,
+  totalBytes: 30700000000,
+  lostBytes: 0,
 );
 
 const ventoyArchive = PickedImage(
@@ -320,7 +349,29 @@ class FakeCore implements CoreApi {
   }
 
   @override
-  Future<DeviceReport> probeUsb(int usbFd) async => nextReport;
+  Future<DeviceReport> probeUsb(int usbFd) async {
+    await _readFolders();
+    return nextReport;
+  }
+
+  /// What the core reports of reading the drive's folders whenever it
+  /// does, and something for it to wait for after that, so that a test
+  /// can look at the app while the drive is being checked.
+  List<DriveCheck> nextDriveChecks = const [];
+  Completer<void>? checkGate;
+
+  Future<void> _readFolders() async {
+    for (final progress in nextDriveChecks) {
+      _driveChecks.add(progress);
+      await Future<void>.delayed(Duration.zero);
+    }
+    await checkGate?.future;
+  }
+
+  final _driveChecks = StreamController<DriveCheck>.broadcast();
+
+  @override
+  Stream<DriveCheck> driveCheckEvents() => _driveChecks.stream;
 
   /// Why the core refuses the plan when it is validated, if it should.
   ApiError? planProblem;
@@ -480,16 +531,51 @@ class FakeCore implements CoreApi {
     required String name,
   }) async {
     calls.add('deleteLibraryImage $name');
+    await _readFolders();
+    final had = nextReport.multiboot!;
+    final gone = had.images.firstWhere((image) => image.name == name);
     final left = Library(
+      folder: had.folder,
       images: [
-        for (final image in nextReport.multiboot!.images)
+        for (final image in had.images)
           if (image.name != name) image,
       ],
-      freeBytes: nextReport.multiboot!.freeBytes,
-      totalBytes: nextReport.multiboot!.totalBytes,
+      loose: had.loose,
+      looseNotice: had.looseNotice,
+      imagesBytes: had.imagesBytes - gone.bytes,
+      otherBytes: had.otherBytes,
+      freeBytes: had.freeBytes + gone.bytes,
+      roomBytes: had.roomBytes + gone.bytes,
+      totalBytes: had.totalBytes,
+      lostBytes: 0,
     );
     nextReport = report(multiboot: left);
     return left;
+  }
+
+  /// Set to make the next move fail, as the core does when a name is
+  /// taken in the folder.
+  ApiError? moveError;
+
+  @override
+  Future<Library> moveLibraryImages({required int usbFd}) async {
+    calls.add('moveLibraryImages');
+    if (moveError != null) throw moveError!;
+    final had = nextReport.multiboot!;
+    final moved = had.loose.fold(0, (sum, image) => sum + image.bytes);
+    final now = Library(
+      folder: had.folder,
+      images: [...had.images, ...had.loose],
+      loose: const [],
+      imagesBytes: had.imagesBytes + moved,
+      otherBytes: had.otherBytes - moved,
+      freeBytes: had.freeBytes,
+      roomBytes: had.roomBytes,
+      totalBytes: had.totalBytes,
+      lostBytes: 0,
+    );
+    nextReport = report(multiboot: now);
+    return now;
   }
 
   @override

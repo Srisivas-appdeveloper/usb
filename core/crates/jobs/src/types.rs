@@ -9,6 +9,8 @@ pub enum JobState {
     /// Checking a downloaded file before it is used.
     VerifyingDownload,
     AwaitingConfirm,
+    /// Reading every folder of a drive before anything on it is changed.
+    CheckingDrive,
     Partitioning,
     Formatting,
     Writing,
@@ -46,8 +48,11 @@ pub enum ErrorCode {
     VentoyArchiveInvalid,
     NotVentoy,
     VentoyGptUnsupported,
+    VentoyConfigInvalid,
     FormatFailed,
     FilesystemError,
+    VolumeDamaged,
+    TooManyFolders,
     NoSpace,
     ImageNameInvalid,
     ImageExists,
@@ -76,8 +81,11 @@ impl ErrorCode {
             ErrorCode::VentoyArchiveInvalid => "VENTOY_ARCHIVE_INVALID",
             ErrorCode::NotVentoy => "NOT_VENTOY",
             ErrorCode::VentoyGptUnsupported => "VENTOY_GPT_UNSUPPORTED",
+            ErrorCode::VentoyConfigInvalid => "VENTOY_CONFIG_INVALID",
             ErrorCode::FormatFailed => "FORMAT_FAILED",
             ErrorCode::FilesystemError => "FILESYSTEM_ERROR",
+            ErrorCode::VolumeDamaged => "VOLUME_DAMAGED",
+            ErrorCode::TooManyFolders => "TOO_MANY_FOLDERS",
             ErrorCode::NoSpace => "NO_SPACE",
             ErrorCode::ImageNameInvalid => "IMAGE_NAME_INVALID",
             ErrorCode::ImageExists => "IMAGE_EXISTS",
@@ -146,6 +154,10 @@ impl ErrorCode {
                 "Manage this drive's images on a computer for now. To use it here it has to \
                  be set up again, which erases every image on it."
             }
+            ErrorCode::VentoyConfigInvalid => {
+                "BootPilot does not overwrite a settings file it cannot keep. Correct or \
+                 remove ventoy/ventoy.json on the drive with a computer, then try again."
+            }
             ErrorCode::FormatFailed => {
                 "Unplug the drive, plug it back in and start again. If it keeps failing, the \
                  drive may be faulty."
@@ -154,13 +166,26 @@ impl ErrorCode {
                 "Check the drive on a computer, or set it up again as a multiboot drive. \
                  Setting it up again erases it."
             }
+            ErrorCode::VolumeDamaged => {
+                "BootPilot writes nothing to a drive whose file system contradicts itself, \
+                 because that could destroy files on it. Repair the drive on a computer \
+                 (Windows: chkdsk /f, macOS: First Aid in Disk Utility, Linux: fsck.exfat), \
+                 then try again."
+            }
+            ErrorCode::TooManyFolders => {
+                "Before BootPilot changes anything on a drive it reads every folder on it, \
+                 and this drive has more folders than it reads. Nothing was written. Add and \
+                 delete this drive's images with a computer, or move folders off the drive \
+                 and try again."
+            }
             ErrorCode::NoSpace => "Delete an image from the drive, or use a larger drive.",
             ErrorCode::ImageNameInvalid => {
                 "Rename the file so it has none of the characters \" * / : < > ? \\ | and does \
                  not end in a dot or a space."
             }
             ErrorCode::ImageExists => {
-                "Delete the image of that name from the drive first, or rename the file."
+                "Delete the image of that name from the drive's BootPilot folder first, or rename \
+                 the file."
             }
             ErrorCode::ImageNotFound => "Check the drive again to see what is on it now.",
             ErrorCode::StateIo => "Free up some storage on the phone and try again.",

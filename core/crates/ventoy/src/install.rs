@@ -37,6 +37,9 @@ const BOOT_CODE_LEN: usize = 446;
 /// Below this the data partition would hold no useful image.
 const MIN_DISK_SECTORS: u64 = 256 * 2048;
 const GIB_SECTORS: u64 = 2 * 1024 * 1024;
+/// Clusters a newly set up drive uses before the first image: the images
+/// folder, Ventoy's settings folder and the settings file in it.
+const SETUP_CLUSTERS: u64 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum LayoutError {
@@ -95,6 +98,12 @@ impl Plan {
             },
             identity,
         })
+    }
+
+    /// How large an image the drive holds once it has been set up.
+    pub fn image_room(&self) -> Result<u64, exfat::ExfatError> {
+        let empty = exfat::capacity_when_empty(self.data.sectors, self.cluster_sectors)?;
+        Ok(empty.saturating_sub(SETUP_CLUSTERS * u64::from(self.cluster_sectors) * SECTOR as u64))
     }
 
     /// The first sector: boot code, drive identity and partition table.

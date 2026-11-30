@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::os::fd::FromRawFd;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use bootpilot_catalog::{self as catalog, Catalog};
 use bootpilot_download as download;
@@ -12,6 +12,7 @@ use bootpilot_plan::advisor::Advisor;
 use bootpilot_plan::{self as plan, wizard};
 use bootpilot_usbio::guard::{self, Eligibility};
 use bootpilot_usbio::{BlockDevice, DeviceError};
+use bootpilot_ventoy::library::{Progress, IMAGES_FOLDER};
 use bootpilot_ventoy::PINNED_RELEASE;
 use flutter_rust_bridge::frb;
 
@@ -20,6 +21,9 @@ use crate::frb_generated::StreamSink;
 static MANAGER: OnceLock<jobs::JobManager> = OnceLock::new();
 static DOWNLOADS: OnceLock<Downloads> = OnceLock::new();
 static ADVISOR: OnceLock<Advisor> = OnceLock::new();
+/// Where the progress of reading a drive's folders is sent, once the UI
+/// has asked for it.
+static DRIVE_CHECKS: Mutex<Option<StreamSink<DriveCheck>>> = Mutex::new(None);
 
 /// What the Ventoy archive is recorded as in the downloads folder.
 const VENTOY_ORIGIN: &str = "ventoy";
@@ -158,26 +162,73 @@ pub struct LibraryItem {
     pub bytes: i64,
 }
 
-/// The images on a multiboot drive and the room left for more.
+/// The images on a multiboot drive and how its space is used.
 #[derive(Debug, Clone)]
 pub struct Library {
+    /// The name of the folder that holds the images.
+    pub folder: String,
+    /// The images in that folder: the ones the app adds to and deletes.
     pub images: Vec<LibraryItem>,
+    /// Images outside the folder, in the drive's top folder. They are
+    /// never changed except by `move_library_images`.
+    pub loose: Vec<LibraryItem>,
+    /// What to tell the user about the images outside the folder; `None`
+    /// when there are none.
+    pub loose_notice: Option<String>,
+    /// Why Ventoy's settings file on the drive cannot be changed, if it
+    /// cannot; no image can be added until that is put right.
+    pub settings_problem: Option<String>,
+    /// Why the core refuses to write to the drive and what to do about
+    /// it, if it does: the file system is inconsistent, or has too many
+    /// folders to check. Nothing can be added, deleted or moved then.
+    pub damage: Option<String>,
+    /// Set when space on the drive is marked as used and belongs to no
+    /// file; says how much and how to get it back. Nothing is refused
+    /// because of it.
+    pub lost_notice: Option<String>,
+    /// How much space that is. It is part of neither the images nor the
+    /// other files nor the free space.
+    pub lost_bytes: i64,
+    /// Space taken by the images in the folder.
+    pub images_bytes: i64,
+    /// Space taken by other files: the user's own, and images outside
+    /// the folder.
+    pub other_bytes: i64,
     pub free_bytes: i64,
+    /// The largest image that can still be added.
+    pub room_bytes: i64,
     pub total_bytes: i64,
 }
 
 impl From<bootpilot_ventoy::library::Library> for Library {
     fn from(library: bootpilot_ventoy::library::Library) -> Self {
-        Library {
-            images: library
-                .images
+        let items = |files: Vec<bootpilot_ventoy::library::FileInfo>| {
+            files
                 .into_iter()
                 .map(|file| LibraryItem {
                     name: file.name,
                     bytes: signed(file.size),
                 })
-                .collect(),
+                .collect::<Vec<_>>()
+        };
+        let damage = multiboot::damage_notice(&library);
+        let lost_notice = multiboot::lost_notice(&library);
+        Library {
+            folder: IMAGES_FOLDER.to_string(),
+            loose_notice: multiboot::loose_notice(&library),
+            images: items(library.images),
+            loose: items(library.loose),
+            // The problem and what to do about it, in one text.
+            settings_problem: library.config_problem.map(|problem| {
+                format!("{problem}. {}", jobs::ErrorCode::VentoyConfigInvalid.hint())
+            }),
+            damage,
+            lost_notice,
+            lost_bytes: signed(library.lost_bytes),
+            images_bytes: signed(library.images_bytes),
+            other_bytes: signed(library.other_bytes),
             free_bytes: signed(library.free_bytes),
+            room_bytes: signed(library.room_bytes),
             total_bytes: signed(library.total_bytes),
         }
     }
@@ -197,6 +248,8 @@ pub enum FlashState {
     Queued,
     VerifyingDownload,
     AwaitingConfirm,
+    /// Reading every folder of the drive before anything on it changes.
+    CheckingDrive,
     Partitioning,
     Formatting,
     Writing,
@@ -212,6 +265,7 @@ impl From<jobs::JobState> for FlashState {
             jobs::JobState::Queued => FlashState::Queued,
             jobs::JobState::VerifyingDownload => FlashState::VerifyingDownload,
             jobs::JobState::AwaitingConfirm => FlashState::AwaitingConfirm,
+            jobs::JobState::CheckingDrive => FlashState::CheckingDrive,
             jobs::JobState::Partitioning => FlashState::Partitioning,
             jobs::JobState::Formatting => FlashState::Formatting,
             jobs::JobState::Writing => FlashState::Writing,
@@ -398,7 +452,7 @@ pub fn probe_usb(usb_fd: i32) -> Result<DeviceReport, ApiError> {
     };
     // Only a drive that may be used at all is looked into further.
     let (library, library_problem, multiboot_unsupported) = if blocked_reason.is_none() {
-        match multiboot::read_library(device.as_mut())? {
+        match multiboot::read_library(device.as_mut(), &mut drive_check_watcher())? {
             LibraryState::NotVentoy => (None, None, None),
             LibraryState::Ready(library) => (Some(library.into()), None, None),
             LibraryState::Unreadable(problem) => (None, Some(problem), None),
@@ -494,7 +548,9 @@ pub fn start_plan(
             jobs::JobError::new(jobs::ErrorCode::UnsupportedDevice, reason.message()).into(),
         );
     }
-    let library = multiboot::read_library(device.as_mut())?;
+    // What the plan would do is decided at a glance. The job reads all of
+    // the drive's folders before it writes, and shows that it does.
+    let library = multiboot::glance_library(device.as_mut())?;
     let context = plan::Context {
         image: Some(plan::ImageFacts {
             name: image_name.clone(),
@@ -512,7 +568,8 @@ pub fn start_plan(
                 LibraryState::NotVentoy => plan::DriveLayout::Plain,
                 LibraryState::Ready(library) => plan::DriveLayout::Multiboot {
                     images: library.images.len(),
-                    free_bytes: library.free_bytes,
+                    loose: library.loose.len(),
+                    room_bytes: library.room_bytes,
                 },
                 LibraryState::Unsupported(_) | LibraryState::Unreadable(_) => {
                     plan::DriveLayout::MultibootUnmanaged
@@ -561,11 +618,62 @@ pub fn start_plan(
     })
 }
 
-/// Deletes an image from the multiboot drive behind `usb_fd` and returns
-/// what is left on it.
+/// Deletes an image from the images folder of the multiboot drive behind
+/// `usb_fd` and returns what is left on it. Nothing outside that folder
+/// can be deleted this way.
 pub fn delete_library_image(usb_fd: i32, name: String) -> Result<Library, ApiError> {
     let mut device = open_usb(usb_fd)?;
-    Ok(multiboot::delete_image(device.as_mut(), &name)?.into())
+    Ok(multiboot::delete_image(device.as_mut(), &name, &mut drive_check_watcher())?.into())
+}
+
+/// Moves the images in the top folder of the multiboot drive behind
+/// `usb_fd` into its images folder, and limits the boot menu to that
+/// folder. The files are renamed, not copied, and nothing else on the
+/// drive changes. Only ever called because the user asked for it.
+pub fn move_library_images(usb_fd: i32) -> Result<Library, ApiError> {
+    let mut device = open_usb(usb_fd)?;
+    Ok(multiboot::move_images(device.as_mut(), &mut drive_check_watcher())?.into())
+}
+
+/// How far the reading of a drive's folders has come. Every folder is
+/// read before anything on a multiboot drive is changed, and when a drive
+/// is checked.
+#[derive(Debug, Clone)]
+pub struct DriveCheck {
+    pub folders: u32,
+    /// The same, as a text to show.
+    pub message: String,
+}
+
+/// Streams the progress of reading a drive's folders, for every drive
+/// that is checked, deleted from or moved on from now on. A later call
+/// takes the stream over from an earlier one.
+pub fn drive_check_events(sink: StreamSink<DriveCheck>) -> Result<(), ApiError> {
+    *DRIVE_CHECKS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(sink);
+    Ok(())
+}
+
+/// What is told of the progress of reading a drive's folders: a few
+/// times a second, to whoever listens.
+fn drive_check_watcher() -> impl FnMut(Progress) {
+    let mut pace = multiboot::Pace::new();
+    move |progress| {
+        if !pace.due() {
+            return;
+        }
+        let sink = DRIVE_CHECKS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(sink) = sink.as_ref() {
+            // A send only fails once the Dart side has stopped listening.
+            let _ = sink.add(DriveCheck {
+                folders: u32::try_from(progress.folders).unwrap_or(u32::MAX),
+                message: multiboot::checking_message(progress),
+            });
+        }
+    }
 }
 
 /// The Ventoy release multiboot drives are set up with.
@@ -975,9 +1083,11 @@ pub struct PlanDrive {
     pub name: String,
     pub capacity_bytes: i64,
     /// Set when the drive is a multiboot drive whose images can be
-    /// managed: how many it holds and the room left.
+    /// managed: how many its images folder holds, how many lie outside
+    /// it, and the largest image that can still be added.
     pub multiboot_images: Option<u32>,
-    pub multiboot_free_bytes: Option<i64>,
+    pub multiboot_loose_images: u32,
+    pub multiboot_room_bytes: Option<i64>,
     /// Whether it is a multiboot drive whose images cannot be managed.
     pub multiboot_unmanaged: bool,
 }
@@ -1032,10 +1142,11 @@ pub fn validate_plan(plan_json: String, context: PlanContext) -> Result<PlanPrev
     let drive = context.drive.map(|drive| plan::DriveFacts {
         name: drive.name,
         capacity_bytes: u64::try_from(drive.capacity_bytes).unwrap_or(0),
-        layout: match (drive.multiboot_images, drive.multiboot_free_bytes) {
-            (Some(images), Some(free)) => plan::DriveLayout::Multiboot {
+        layout: match (drive.multiboot_images, drive.multiboot_room_bytes) {
+            (Some(images), Some(room)) => plan::DriveLayout::Multiboot {
                 images: images as usize,
-                free_bytes: u64::try_from(free).unwrap_or(0),
+                loose: drive.multiboot_loose_images as usize,
+                room_bytes: u64::try_from(room).unwrap_or(0),
             },
             _ if drive.multiboot_unmanaged => plan::DriveLayout::MultibootUnmanaged,
             _ => plan::DriveLayout::Plain,

@@ -64,7 +64,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 808127848;
+  int get rustContentHash => 186173196;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -102,6 +102,8 @@ abstract class RustLibApi extends BaseApi {
 
   Future<DownloadedFile?> crateApiDownloadedVentoy();
 
+  Stream<DriveCheck> crateApiDriveCheckEvents();
+
   Future<void> crateApiInitCore({
     required String stateDir,
     required String downloadsDir,
@@ -116,6 +118,8 @@ abstract class RustLibApi extends BaseApi {
   Future<JobEvent?> crateApiLatestJob();
 
   Future<String> crateApiMakePlan({String? catalogId, required PlanMode mode});
+
+  Future<Library> crateApiMoveLibraryImages({required int usbFd});
 
   Future<DeviceReport> crateApiProbeUsb({required int usbFd});
 
@@ -458,6 +462,38 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "downloaded_ventoy", argNames: []);
 
   @override
+  Stream<DriveCheck> crateApiDriveCheckEvents() {
+    final sink = RustStreamSink<DriveCheck>();
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_StreamSink_drive_check_Sse(sink, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 11,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: sse_decode_api_error,
+          ),
+          constMeta: kCrateApiDriveCheckEventsConstMeta,
+          argValues: [sink],
+          apiImpl: this,
+        ),
+      ),
+    );
+    return sink.stream;
+  }
+
+  TaskConstMeta get kCrateApiDriveCheckEventsConstMeta =>
+      const TaskConstMeta(debugName: "drive_check_events", argNames: ["sink"]);
+
+  @override
   Future<void> crateApiInitCore({
     required String stateDir,
     required String downloadsDir,
@@ -471,7 +507,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 12,
             port: port_,
           );
         },
@@ -500,7 +536,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 13,
             port: port_,
           );
         },
@@ -531,7 +567,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 13,
+              funcId: 14,
               port: port_,
             );
           },
@@ -560,7 +596,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 15,
             port: port_,
           );
         },
@@ -587,7 +623,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 16,
             port: port_,
           );
         },
@@ -616,7 +652,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 17,
             port: port_,
           );
         },
@@ -637,6 +673,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<Library> crateApiMoveLibraryImages({required int usbFd}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_32(usbFd, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 18,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_library,
+          decodeErrorData: sse_decode_api_error,
+        ),
+        constMeta: kCrateApiMoveLibraryImagesConstMeta,
+        argValues: [usbFd],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiMoveLibraryImagesConstMeta => const TaskConstMeta(
+    debugName: "move_library_images",
+    argNames: ["usbFd"],
+  );
+
+  @override
   Future<DeviceReport> crateApiProbeUsb({required int usbFd}) {
     return handler.executeNormal(
       NormalTask(
@@ -646,7 +712,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 19,
             port: port_,
           );
         },
@@ -678,7 +744,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 20,
             port: port_,
           );
         },
@@ -712,7 +778,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 21,
             port: port_,
           );
         },
@@ -753,7 +819,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 22,
             port: port_,
           );
         },
@@ -788,7 +854,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 23,
             port: port_,
           );
         },
@@ -820,7 +886,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 24,
             port: port_,
           );
         },
@@ -846,7 +912,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 23)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 25)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_ventoy_release,
@@ -872,7 +938,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 26,
             port: port_,
           );
         },
@@ -900,7 +966,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 27,
             port: port_,
           );
         },
@@ -926,6 +992,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   RustStreamSink<DownloadEvent> dco_decode_StreamSink_download_event_Sse(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
+  @protected
+  RustStreamSink<DriveCheck> dco_decode_StreamSink_drive_check_Sse(
     dynamic raw,
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -1152,6 +1226,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  DriveCheck dco_decode_drive_check(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return DriveCheck(
+      folders: dco_decode_u_32(arr[0]),
+      message: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
   double dco_decode_f_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as double;
@@ -1235,12 +1321,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Library dco_decode_library(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return Library(
-      images: dco_decode_list_library_item(arr[0]),
-      freeBytes: dco_decode_i_64(arr[1]),
-      totalBytes: dco_decode_i_64(arr[2]),
+      folder: dco_decode_String(arr[0]),
+      images: dco_decode_list_library_item(arr[1]),
+      loose: dco_decode_list_library_item(arr[2]),
+      looseNotice: dco_decode_opt_String(arr[3]),
+      settingsProblem: dco_decode_opt_String(arr[4]),
+      damage: dco_decode_opt_String(arr[5]),
+      lostNotice: dco_decode_opt_String(arr[6]),
+      lostBytes: dco_decode_i_64(arr[7]),
+      imagesBytes: dco_decode_i_64(arr[8]),
+      otherBytes: dco_decode_i_64(arr[9]),
+      freeBytes: dco_decode_i_64(arr[10]),
+      roomBytes: dco_decode_i_64(arr[11]),
+      totalBytes: dco_decode_i_64(arr[12]),
     );
   }
 
@@ -1387,14 +1483,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PlanDrive dco_decode_plan_drive(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return PlanDrive(
       name: dco_decode_String(arr[0]),
       capacityBytes: dco_decode_i_64(arr[1]),
       multibootImages: dco_decode_opt_box_autoadd_u_32(arr[2]),
-      multibootFreeBytes: dco_decode_opt_box_autoadd_i_64(arr[3]),
-      multibootUnmanaged: dco_decode_bool(arr[4]),
+      multibootLooseImages: dco_decode_u_32(arr[3]),
+      multibootRoomBytes: dco_decode_opt_box_autoadd_i_64(arr[4]),
+      multibootUnmanaged: dco_decode_bool(arr[5]),
     );
   }
 
@@ -1480,6 +1577,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   RustStreamSink<DownloadEvent> sse_decode_StreamSink_download_event_Sse(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
+  }
+
+  @protected
+  RustStreamSink<DriveCheck> sse_decode_StreamSink_drive_check_Sse(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -1752,6 +1857,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  DriveCheck sse_decode_drive_check(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_folders = sse_decode_u_32(deserializer);
+    var var_message = sse_decode_String(deserializer);
+    return DriveCheck(folders: var_folders, message: var_message);
+  }
+
+  @protected
   double sse_decode_f_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getFloat64();
@@ -1852,12 +1965,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   Library sse_decode_library(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_folder = sse_decode_String(deserializer);
     var var_images = sse_decode_list_library_item(deserializer);
+    var var_loose = sse_decode_list_library_item(deserializer);
+    var var_looseNotice = sse_decode_opt_String(deserializer);
+    var var_settingsProblem = sse_decode_opt_String(deserializer);
+    var var_damage = sse_decode_opt_String(deserializer);
+    var var_lostNotice = sse_decode_opt_String(deserializer);
+    var var_lostBytes = sse_decode_i_64(deserializer);
+    var var_imagesBytes = sse_decode_i_64(deserializer);
+    var var_otherBytes = sse_decode_i_64(deserializer);
     var var_freeBytes = sse_decode_i_64(deserializer);
+    var var_roomBytes = sse_decode_i_64(deserializer);
     var var_totalBytes = sse_decode_i_64(deserializer);
     return Library(
+      folder: var_folder,
       images: var_images,
+      loose: var_loose,
+      looseNotice: var_looseNotice,
+      settingsProblem: var_settingsProblem,
+      damage: var_damage,
+      lostNotice: var_lostNotice,
+      lostBytes: var_lostBytes,
+      imagesBytes: var_imagesBytes,
+      otherBytes: var_otherBytes,
       freeBytes: var_freeBytes,
+      roomBytes: var_roomBytes,
       totalBytes: var_totalBytes,
     );
   }
@@ -2111,13 +2244,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_name = sse_decode_String(deserializer);
     var var_capacityBytes = sse_decode_i_64(deserializer);
     var var_multibootImages = sse_decode_opt_box_autoadd_u_32(deserializer);
-    var var_multibootFreeBytes = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_multibootLooseImages = sse_decode_u_32(deserializer);
+    var var_multibootRoomBytes = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_multibootUnmanaged = sse_decode_bool(deserializer);
     return PlanDrive(
       name: var_name,
       capacityBytes: var_capacityBytes,
       multibootImages: var_multibootImages,
-      multibootFreeBytes: var_multibootFreeBytes,
+      multibootLooseImages: var_multibootLooseImages,
+      multibootRoomBytes: var_multibootRoomBytes,
       multibootUnmanaged: var_multibootUnmanaged,
     );
   }
@@ -2219,6 +2354,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       self.setupAndSerialize(
         codec: SseCodec(
           decodeSuccessData: sse_decode_download_event,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_StreamSink_drive_check_Sse(
+    RustStreamSink<DriveCheck> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_drive_check,
           decodeErrorData: sse_decode_AnyhowException,
         ),
       ),
@@ -2457,6 +2609,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_drive_check(DriveCheck self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.folders, serializer);
+    sse_encode_String(self.message, serializer);
+  }
+
+  @protected
   void sse_encode_f_64(double self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putFloat64(self);
@@ -2527,8 +2686,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_library(Library self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.folder, serializer);
     sse_encode_list_library_item(self.images, serializer);
+    sse_encode_list_library_item(self.loose, serializer);
+    sse_encode_opt_String(self.looseNotice, serializer);
+    sse_encode_opt_String(self.settingsProblem, serializer);
+    sse_encode_opt_String(self.damage, serializer);
+    sse_encode_opt_String(self.lostNotice, serializer);
+    sse_encode_i_64(self.lostBytes, serializer);
+    sse_encode_i_64(self.imagesBytes, serializer);
+    sse_encode_i_64(self.otherBytes, serializer);
     sse_encode_i_64(self.freeBytes, serializer);
+    sse_encode_i_64(self.roomBytes, serializer);
     sse_encode_i_64(self.totalBytes, serializer);
   }
 
@@ -2777,7 +2946,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.name, serializer);
     sse_encode_i_64(self.capacityBytes, serializer);
     sse_encode_opt_box_autoadd_u_32(self.multibootImages, serializer);
-    sse_encode_opt_box_autoadd_i_64(self.multibootFreeBytes, serializer);
+    sse_encode_u_32(self.multibootLooseImages, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.multibootRoomBytes, serializer);
     sse_encode_bool(self.multibootUnmanaged, serializer);
   }
 

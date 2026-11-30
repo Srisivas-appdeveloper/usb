@@ -6,9 +6,11 @@ name: Virtual USB drive tests
 #   the core's own code and the real Ventoy release, then checks it from
 #   the outside and boots it in a virtual PC, in BIOS and in UEFI mode.
 # * "Stress the multiboot code" copies an image larger than 4 GiB, splits
-#   an image across gaps, fills a drive to the last cluster, and meets
-#   drives made by Ventoy's own installer. Linux's exFAT checker and driver
-#   judge every result.
+#   an image across gaps, fills a drive to the last cluster, shares a drive
+#   with files Linux wrote and checks that those stay as they were, boots a
+#   drive with a bootable image outside the images folder to see that the
+#   menu does not show it, and meets drives made by Ventoy's own installer.
+#   Linux's exFAT checker and driver judge every result.
 # * "Android VM" installs the app in an Android virtual machine with a
 #   virtual USB pen drive attached, drives the app's real UI, and then
 #   checks and boots the drive it produced. It runs for a raw flash of a
@@ -72,7 +74,7 @@ jobs:
           path: boot-outputs/
 
   stress:
-    name: Stress the multiboot code (large, fragmented, full, foreign drives)
+    name: Stress the multiboot code (large, fragmented, full, shared and foreign drives)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -88,15 +90,17 @@ jobs:
         run: |
           curl -fL --retry 3 -o ventoy-1.1.18-linux.tar.gz "$VENTOY_URL"
           echo "$VENTOY_SHA256  ventoy-1.1.18-linux.tar.gz" | sha256sum --check
-      - name: Build the test image and the stick tool
+      - name: Build the test images and the stick tool
         run: |
           tools/virtual-usb/make-test-iso.sh bootpilot-test.iso 8 "$BOOT_MARKER"
+          tools/virtual-usb/make-test-iso.sh other-test.iso 4 BOOTPILOT_OTHER_IMAGE_BOOTED
           cd core && cargo build --profile tools --locked --example ventoy_stick
       - name: Run the stress checks
         run: |
           tools/virtual-usb/stress-ventoy-stick.sh \
             core/target/tools/examples/ventoy_stick ventoy-1.1.18-linux.tar.gz \
-            stress-work bootpilot-test.iso "$BOOT_MARKER"
+            stress-work bootpilot-test.iso "$BOOT_MARKER" \
+            other-test.iso BOOTPILOT_OTHER_IMAGE_BOOTED
       - name: Upload boot logs and screenshots
         if: always()
         uses: actions/upload-artifact@v5

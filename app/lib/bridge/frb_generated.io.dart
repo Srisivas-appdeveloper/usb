@@ -27,6 +27,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<DriveCheck> dco_decode_StreamSink_drive_check_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<JobEvent> dco_decode_StreamSink_job_event_Sse(dynamic raw);
 
   @protected
@@ -97,6 +100,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DownloadedFile dco_decode_downloaded_file(dynamic raw);
+
+  @protected
+  DriveCheck dco_decode_drive_check(dynamic raw);
 
   @protected
   double dco_decode_f_64(dynamic raw);
@@ -221,6 +227,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<DriveCheck> sse_decode_StreamSink_drive_check_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<JobEvent> sse_decode_StreamSink_job_event_Sse(
     SseDeserializer deserializer,
   );
@@ -301,6 +312,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DownloadedFile sse_decode_downloaded_file(SseDeserializer deserializer);
+
+  @protected
+  DriveCheck sse_decode_drive_check(SseDeserializer deserializer);
 
   @protected
   double sse_decode_f_64(SseDeserializer deserializer);
@@ -441,6 +455,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_drive_check_Sse(
+    RustStreamSink<DriveCheck> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_job_event_Sse(
     RustStreamSink<JobEvent> self,
     SseSerializer serializer,
@@ -544,6 +564,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     DownloadedFile self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_drive_check(DriveCheck self, SseSerializer serializer);
 
   @protected
   void sse_encode_f_64(double self, SseSerializer serializer);

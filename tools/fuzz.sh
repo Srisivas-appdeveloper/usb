@@ -7,8 +7,12 @@
 #
 # Without targets, all of them run. Each starts from the seed inputs in
 # core/fuzz/seeds/TARGET (written by core/fuzz/seeds/make.py) and from what
-# earlier runs on this machine found (core/fuzz/corpus, not in git). An
-# input that fails is kept in core/fuzz/artifacts/TARGET; run it again with
+# earlier runs on this machine found (core/fuzz/corpus, not in git). That
+# is tens of thousands of tiny files; BOOTPILOT_FUZZ_CORPUS names another
+# folder for them, which matters on a drive that spends a megabyte on each.
+# With BOOTPILOT_FUZZ_FSCK set to the path of fsck.exfat, that program
+# examines every volume an operation succeeded on. An input that fails is
+# kept in core/fuzz/artifacts/TARGET; run it again with
 #
 #     cd core/fuzz && cargo +nightly fuzz run -s none TARGET artifacts/TARGET/FILE
 #
@@ -16,6 +20,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../core/fuzz"
 
+corpus="${BOOTPILOT_FUZZ_CORPUS:-corpus}"
 seconds="${1:-30}"
 shift || true
 if [[ $# -gt 0 ]]; then
@@ -39,18 +44,18 @@ status=0
 for target in "${targets[@]}"; do
     echo
     echo "=== $target, $seconds seconds"
-    mkdir -p "corpus/$target"
+    mkdir -p "$corpus/$target"
     log="$(mktemp)"
     # -timeout: one input may take 10 seconds, which catches endless loops.
     # -malloc_limit_mb: one allocation may be 512 MiB, far above anything
     # a drive of the size the targets use should lead to.
-    if cargo +nightly fuzz run -s none "$target" "corpus/$target" "seeds/$target" -- \
+    if cargo +nightly fuzz run -s none "$target" "$corpus/$target" "seeds/$target" -- \
         -max_total_time="$seconds" -timeout=10 -malloc_limit_mb=512 -max_len=2048 \
         -print_final_stats=1 > "$log" 2>&1; then
         grep -E "stat::number_of_executed_units|stat::new_units_added" "$log" || true
         echo "ok: $target"
     else
-        grep -E "panicked at|ERROR|ALARM|SUMMARY|Test unit written" -A3 "$log" | head -40 || true
+        grep -E "panicked at|ERROR|ALARM|SUMMARY|Test unit written" -A25 "$log" | head -90 || true
         echo "FAIL: $target" >&2
         status=1
     fi

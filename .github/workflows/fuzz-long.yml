@@ -1,0 +1,62 @@
+name: Long fuzz run
+
+# Fuzzes the code that changes an exFAT volume for half an hour per target,
+# with fsck.exfat examining every volume an operation succeeded on. CI runs
+# the same targets for 40 seconds on every change; this is the deeper
+# search, for changes to the exFAT driver and the images folder.
+#
+# Runs every week, by hand, and on a pull request when it is given the
+# label "long-fuzz".
+on:
+  schedule:
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds per target
+        default: "1800"
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: Fuzz ${{ matrix.target }} with fsck.exfat as judge
+    if: github.event_name != 'pull_request' || github.event.label.name == 'long-fuzz'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [exfat_volume, ventoy_drive]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/bin/cargo-fuzz
+            core/fuzz/corpus
+          key: fuzz-long-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: |
+            fuzz-long-${{ matrix.target }}-
+            fuzz-
+      - name: Install cargo-fuzz and the exFAT checker
+        run: |
+          command -v cargo-fuzz || cargo install cargo-fuzz@0.13.2 --locked
+          sudo apt-get update
+          sudo apt-get install -y exfatprogs
+      - name: Fuzz
+        env:
+          SECONDS_PER_TARGET: ${{ inputs.seconds || '1800' }}
+        run: |
+          BOOTPILOT_FUZZ_FSCK="$(command -v fsck.exfat)" \
+            tools/fuzz.sh "$SECONDS_PER_TARGET" "${{ matrix.target }}"
+      - uses: actions/upload-artifact@v5
+        if: failure()
+        with:
+          name: fuzz-long-failures-${{ matrix.target }}
+          path: core/fuzz/artifacts
+          if-no-files-found: ignore

@@ -68,17 +68,23 @@ pub mod macos {
             .output();
     }
 
-    /// Where an attached image is mounted.
+    /// Where an attached image is mounted. The system mounts a volume a
+    /// moment after attaching it, so this waits up to five seconds.
     pub fn mount_point(device: &str) -> Option<PathBuf> {
-        let output = Command::new("/usr/bin/hdiutil")
-            .args(["info"])
-            .output()
-            .ok()?;
-        String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .find(|line| line.starts_with(device))
-            .and_then(|line| line.split('\t').nth(2))
-            .filter(|path| !path.trim().is_empty())
-            .map(|path| PathBuf::from(path.trim()))
+        (0..50).find_map(|attempt| {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            let output = Command::new("/usr/bin/hdiutil")
+                .args(["info"])
+                .output()
+                .ok()?;
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .find(|line| line.starts_with(device))
+                .and_then(|line| line.split('\t').nth(2))
+                .filter(|path| !path.trim().is_empty())
+                .map(|path| PathBuf::from(path.trim()))
+        })
     }
 }

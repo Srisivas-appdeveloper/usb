@@ -9,6 +9,7 @@ import '../state/device_controller.dart';
 import '../state/download_controller.dart';
 import '../state/flash_controller.dart';
 import '../theme.dart';
+import '../widgets/drive_space.dart';
 import '../widgets/notice.dart';
 import '../widgets/plan_sentence_view.dart';
 import '../widgets/screen_label.dart';
@@ -255,7 +256,9 @@ class HomeScreen extends StatelessWidget {
                     _LibraryList(
                       library: library,
                       busy: devices.checking,
+                      progress: devices.checkProgress?.message,
                       onDelete: (name) => devices.deleteImage(target!, name),
+                      onMove: () => devices.moveImages(target!),
                     ),
                   ],
                 ],
@@ -335,7 +338,9 @@ class HomeScreen extends StatelessWidget {
           : 'USB drives: $count connected, none chosen';
     }
     if (devices.checking) {
-      return 'USB drive: ${selected.label}, reading the drive';
+      final progress = devices.checkProgress?.message;
+      return 'USB drive: ${selected.label}, checking the drive'
+          '${progress == null ? '' : ', $progress'}';
     }
     if (report == null) {
       return 'USB drive: ${selected.label}, could not be read';
@@ -474,7 +479,9 @@ class _StickBody extends StatelessWidget {
             child: CircularProgressIndicator(strokeWidth: 3),
           ),
           const SizedBox(height: 12),
-          Text('Reading the drive', style: muted),
+          Text('Checking drive', style: muted),
+          if (devices.checkProgress != null)
+            Text(devices.checkProgress!.message, style: factStyle(context)),
         ] else
           Text(
             'Tap to try again',
@@ -636,7 +643,9 @@ class _VentoyNeeded extends StatelessWidget {
                       'It is checked before it is used.'
                 : 'Setting the drive up needs the file below, from '
                       'Ventoy\'s releases page on GitHub. It is checked '
-                      'before it is used. Setting the drive up erases it.',
+                      'before it is used. Setting the drive up erases '
+                      'everything on it; your own files can be copied onto '
+                      'it afterwards.',
             style: theme.textTheme.bodyMedium,
           ),
           const SizedBox(height: 8),
@@ -681,25 +690,36 @@ class _VentoyNeeded extends StatelessWidget {
   }
 }
 
-/// The images on a multiboot drive: how the space divides between them,
-/// then each one with a way to delete it.
+/// What is on a multiboot drive: how its space divides, the images in its
+/// images folder with a way to delete each, and the images outside the
+/// folder with the offer to move them in.
 class _LibraryList extends StatelessWidget {
   const _LibraryList({
     required this.library,
     required this.busy,
+    required this.progress,
     required this.onDelete,
+    required this.onMove,
   });
 
   final Library library;
   final bool busy;
+
+  /// How far the check of the drive has come that precedes a change,
+  /// while one is under way.
+  final String? progress;
   final void Function(String name) onDelete;
+  final VoidCallback onMove;
 
   Future<void> _confirmDelete(BuildContext context, String name) async {
     final delete = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Delete this image?'),
-        content: Text('$name will be removed from the drive.'),
+        content: Text(
+          '$name will be removed from the ${library.folder} folder of the '
+          'drive. Nothing else on the drive changes.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -715,11 +735,67 @@ class _LibraryList extends StatelessWidget {
     if (delete == true) onDelete(name);
   }
 
+  Future<void> _confirmMove(BuildContext context) async {
+    final move = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Move into the ${library.folder} folder?'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final image in library.loose) Text(image.name),
+              const SizedBox(height: 12),
+              const Text(
+                'The files are renamed on the drive, not copied. From then '
+                'on the boot menu lists only what is in the folder.',
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Leave them'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Move'),
+          ),
+        ],
+      ),
+    );
+    if (move == true) onMove();
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final images = library.images;
+    final loose = library.loose;
+    final muted = theme.textTheme.bodyMedium?.copyWith(
+      color: scheme.onSurfaceVariant,
+    );
+
+    Widget row(LibraryItem image, {Widget? action}) => Row(
+      children: [
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(image.name, style: theme.textTheme.bodyLarge),
+                Text(formatBytes(image.bytes), style: factStyle(context)),
+              ],
+            ),
+          ),
+        ),
+        ?action,
+      ],
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -735,70 +811,101 @@ class _LibraryList extends StatelessWidget {
           style: factStyle(context),
         ),
         const SizedBox(height: 12),
-        // The drive's space as one bar: a segment per image, the rest free.
-        ExcludeSemantics(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: SizedBox(
-              height: 12,
-              child: Row(
-                children: [
-                  for (final (index, image) in images.indexed)
-                    if (image.bytes > 0)
-                      Expanded(
-                        flex: image.bytes,
-                        child: Container(
-                          margin: const EdgeInsets.only(right: 2),
-                          color: index.isEven
-                              ? scheme.primary
-                              : scheme.onSurface,
-                        ),
-                      ),
-                  if (library.freeBytes > 0)
-                    Expanded(
-                      flex: library.freeBytes,
-                      child: Container(color: scheme.surfaceContainerHighest),
-                    ),
-                ],
-              ),
+        DriveSpace(library: library),
+        if (busy) ...[
+          const SizedBox(height: 16),
+          Semantics(
+            liveRegion: true,
+            container: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Checking drive', style: theme.textTheme.labelLarge),
+                if (progress != null)
+                  Text(progress!, style: factStyle(context)),
+                const SizedBox(height: 8),
+                const LinearProgressIndicator(),
+              ],
             ),
           ),
+        ],
+        if (library.damage != null) ...[
+          const SizedBox(height: 16),
+          Notice(
+            tone: NoticeTone.error,
+            icon: Icons.report_problem_outlined,
+            title: 'Nothing on this drive can be changed as it is',
+            body: library.damage!,
+          ),
+        ],
+        if (library.settingsProblem != null) ...[
+          const SizedBox(height: 16),
+          Notice(
+            tone: NoticeTone.warning,
+            icon: Icons.warning_amber,
+            title: 'No image can be added to this drive as it is',
+            body: library.settingsProblem!,
+          ),
+        ],
+        const SizedBox(height: 20),
+        Semantics(
+          header: true,
+          child: Text(
+            'Images in the ${library.folder} folder',
+            style: theme.textTheme.titleMedium,
+          ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 4),
+        Text(
+          'The boot menu lists these. Everything outside the folder is '
+          'yours: BootPilot does not change or delete it.',
+          style: muted,
+        ),
         if (images.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text(
-              'No images yet.',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
+            child: Text('No images yet.', style: muted),
           ),
         for (final image in images)
-          Row(
-            children: [
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(image.name, style: theme.textTheme.bodyLarge),
-                      Text(formatBytes(image.bytes), style: factStyle(context)),
-                    ],
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: 'Delete ${image.name}',
-                onPressed: busy
-                    ? null
-                    : () => _confirmDelete(context, image.name),
-                icon: const Icon(Icons.delete_outline),
-              ),
-            ],
+          row(
+            image,
+            action: IconButton(
+              tooltip: 'Delete ${image.name}',
+              onPressed: busy
+                  ? null
+                  : () => _confirmDelete(context, image.name),
+              icon: const Icon(Icons.delete_outline),
+            ),
           ),
+        if (loose.isNotEmpty) ...[
+          const SizedBox(height: 20),
+          Semantics(
+            header: true,
+            child: Text(
+              'Images outside the folder',
+              style: theme.textTheme.titleMedium,
+            ),
+          ),
+          for (final image in loose) row(image),
+          if (library.looseNotice != null) ...[
+            const SizedBox(height: 8),
+            Notice(
+              tone: NoticeTone.neutral,
+              icon: Icons.drive_file_move_outline,
+              body: library.looseNotice!,
+            ),
+          ],
+          const SizedBox(height: 8),
+          FilledButton.tonal(
+            key: const ValueKey('move-images'),
+            onPressed: busy ? null : () => _confirmMove(context),
+            child: Text(
+              loose.length == 1
+                  ? 'Move it into the ${library.folder} folder'
+                  : 'Move them into the ${library.folder} folder',
+            ),
+          ),
+        ],
       ],
     );
   }

@@ -55,6 +55,6 @@ fuzz_target!(|data: &[u8]| {
         assert!(region.start_lba == 2048 && region.sectors > 0);
         assert!(end + EFI_SECTORS <= drive.facts().block_count, "{region:?}");
     }
-    let _ = library::list(&mut drive);
-    let _ = read_library(&mut drive);
+    let _ = library::list(&mut drive, &mut |_| {});
+    let _ = read_library(&mut drive, &mut |_| {});
 });
