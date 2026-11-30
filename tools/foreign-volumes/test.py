@@ -12,7 +12,9 @@ volumes are to be tested, which does everything a user's computer would:
 2. It fills the volume through its own driver: some thousands of files,
    long and non-ASCII names, files deleted again, files in pieces, and
    what the system adds without being asked.
-3. The image is detached and the driver examines it, as it does before
+3. The image is detached, mounted afresh and read again, so that every
+   file is known as it is on the disk. Then it is detached for good and
+   the driver examines it, as it does before
    every change. A refusal is a failure: the system's own volumes must
    pass.
 4. The driver adds, replaces and deletes files, among them ones the system
@@ -389,6 +391,28 @@ def compare(before, after, removed, added):
         raise Failed(f"{len(problems)} files are not as they should be")
 
 
+def differences(kept, now):
+    """Says where a file differs from the copy kept of it, if it does."""
+    if not now.exists():
+        return
+    old, new = kept.read_bytes(), now.read_bytes()
+    if old == new:
+        return
+    block = 4096
+    blocks = [
+        index
+        for index in range(max(len(old), len(new)) // block + 1)
+        if old[index * block : (index + 1) * block] != new[index * block : (index + 1) * block]
+    ]
+    zeros = sum(1 for index in blocks if not any(new[index * block : (index + 1) * block]))
+    print(
+        f"DIFFERS {now.name}: {len(old)} bytes before, {len(new)} now; {len(blocks)} blocks of "
+        f"{block} differ, the first at {blocks[0] * block}, the last at {blocks[-1] * block}; "
+        f"{zeros} of them are now all zeros",
+        flush=True,
+    )
+
+
 def sha256(path):
     return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 
@@ -414,8 +438,25 @@ def main():
         print(f"SYSTEM-MADE {what}: {'present' if present else 'ABSENT'}", flush=True)
     if os.environ.get("BOOTPILOT_EXPECT_SYSTEM_MADE") == "1" and not all(extras.values()):
         raise Failed("the system did not put on the volume what it was expected to")
+    cached = manifest(image.root)
+    print(f"{len(cached)} files and folders on the volume", flush=True)
+    image.detach()
+
+    # What counts is what the system put on the disk, not what it holds in
+    # memory while the volume is mounted. So the volume is mounted afresh
+    # and read again before the driver has touched it. A file that reads
+    # differently now was changed by the system alone; that is noted, and
+    # the file is held to what is on the disk.
+    print("== the system reads back what it wrote", flush=True)
+    image.attach()
     before = manifest(image.root)
-    print(f"{len(before)} files and folders on the volume", flush=True)
+    unstable = sorted(
+        path for path in set(cached) | set(before) if cached.get(path) != before.get(path)
+    )
+    for path in unstable:
+        print(f"SYSTEM-CHANGED {path}: differs after a remount, before the driver ran", flush=True)
+    kept = work / "kept"
+    shutil.copytree(image.root / "pieces", kept / "pieces")
     image.detach()
 
     print("== the driver examines the volume as the system left it", flush=True)
@@ -451,6 +492,8 @@ def main():
     image.check_and_attach()
     after = manifest(image.root)
     two = sha256(sources["two.iso"])
+    for name in sorted(os.listdir(kept / "pieces")):
+        differences(kept / "pieces" / name, image.root / "pieces" / name)
     compare(
         before,
         after,

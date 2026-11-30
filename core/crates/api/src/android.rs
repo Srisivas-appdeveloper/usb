@@ -29,7 +29,7 @@ pub extern "system" fn Java_org_bootpilot_app_FlashService_nativeJobStatus(
         // The service shows two kinds of screen before the result: waiting
         // (nothing written yet) and working. The steps that prepare a drive
         // count as working.
-        JobState::Queued | JobState::VerifyingDownload => 0,
+        JobState::Queued | JobState::VerifyingDownload | JobState::CheckingDrive => 0,
         JobState::AwaitingConfirm => 1,
         JobState::Partitioning | JobState::Formatting | JobState::Writing => 2,
         JobState::VerifyingWrite => 3,
