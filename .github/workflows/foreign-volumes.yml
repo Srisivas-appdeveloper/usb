@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025, macos-14, macos-15]
+        os: [windows-2022, windows-2025, macos-15, macos-26]
         variant: [mbr, gpt-128k, small-clusters]
     steps:
       - uses: actions/checkout@v5
@@ -51,6 +51,10 @@ jobs:
         env:
           # The test prints file names in several scripts.
           PYTHONUTF8: "1"
+          # The volume must hold what the system adds by itself. Windows
+          # Server 2022 on these runners does not make its System Volume
+          # Information folder on a new volume; 2025 does.
+          BOOTPILOT_EXPECT_SYSTEM_MADE: ${{ matrix.os == 'windows-2022' && '0' || '1' }}
         run: |
           variant="${{ matrix.variant }}"
           tool=core/target/release/examples/exfat_image

@@ -52,6 +52,7 @@ const library = Library(
   freeBytes: 18700000000,
   roomBytes: 18700000000,
   totalBytes: 30700000000,
+  lostBytes: 0,
 );
 
 const looseNotice =
@@ -74,6 +75,7 @@ const olderLibrary = Library(
   freeBytes: 21600000000,
   roomBytes: 21599000000,
   totalBytes: 30700000000,
+  lostBytes: 0,
 );
 
 const ventoyArchive = PickedImage(
@@ -347,7 +349,29 @@ class FakeCore implements CoreApi {
   }
 
   @override
-  Future<DeviceReport> probeUsb(int usbFd) async => nextReport;
+  Future<DeviceReport> probeUsb(int usbFd) async {
+    await _readFolders();
+    return nextReport;
+  }
+
+  /// What the core reports of reading the drive's folders whenever it
+  /// does, and something for it to wait for after that, so that a test
+  /// can look at the app while the drive is being checked.
+  List<DriveCheck> nextDriveChecks = const [];
+  Completer<void>? checkGate;
+
+  Future<void> _readFolders() async {
+    for (final progress in nextDriveChecks) {
+      _driveChecks.add(progress);
+      await Future<void>.delayed(Duration.zero);
+    }
+    await checkGate?.future;
+  }
+
+  final _driveChecks = StreamController<DriveCheck>.broadcast();
+
+  @override
+  Stream<DriveCheck> driveCheckEvents() => _driveChecks.stream;
 
   /// Why the core refuses the plan when it is validated, if it should.
   ApiError? planProblem;
@@ -507,6 +531,7 @@ class FakeCore implements CoreApi {
     required String name,
   }) async {
     calls.add('deleteLibraryImage $name');
+    await _readFolders();
     final had = nextReport.multiboot!;
     final gone = had.images.firstWhere((image) => image.name == name);
     final left = Library(
@@ -522,6 +547,7 @@ class FakeCore implements CoreApi {
       freeBytes: had.freeBytes + gone.bytes,
       roomBytes: had.roomBytes + gone.bytes,
       totalBytes: had.totalBytes,
+      lostBytes: 0,
     );
     nextReport = report(multiboot: left);
     return left;
@@ -546,6 +572,7 @@ class FakeCore implements CoreApi {
       freeBytes: had.freeBytes,
       roomBytes: had.roomBytes,
       totalBytes: had.totalBytes,
+      lostBytes: 0,
     );
     nextReport = report(multiboot: now);
     return now;

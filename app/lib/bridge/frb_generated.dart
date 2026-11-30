@@ -1321,8 +1321,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Library dco_decode_library(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return Library(
       folder: dco_decode_String(arr[0]),
       images: dco_decode_list_library_item(arr[1]),
@@ -1331,11 +1331,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       settingsProblem: dco_decode_opt_String(arr[4]),
       damage: dco_decode_opt_String(arr[5]),
       lostNotice: dco_decode_opt_String(arr[6]),
-      imagesBytes: dco_decode_i_64(arr[7]),
-      otherBytes: dco_decode_i_64(arr[8]),
-      freeBytes: dco_decode_i_64(arr[9]),
-      roomBytes: dco_decode_i_64(arr[10]),
-      totalBytes: dco_decode_i_64(arr[11]),
+      lostBytes: dco_decode_i_64(arr[7]),
+      imagesBytes: dco_decode_i_64(arr[8]),
+      otherBytes: dco_decode_i_64(arr[9]),
+      freeBytes: dco_decode_i_64(arr[10]),
+      roomBytes: dco_decode_i_64(arr[11]),
+      totalBytes: dco_decode_i_64(arr[12]),
     );
   }
 
@@ -1971,6 +1972,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_settingsProblem = sse_decode_opt_String(deserializer);
     var var_damage = sse_decode_opt_String(deserializer);
     var var_lostNotice = sse_decode_opt_String(deserializer);
+    var var_lostBytes = sse_decode_i_64(deserializer);
     var var_imagesBytes = sse_decode_i_64(deserializer);
     var var_otherBytes = sse_decode_i_64(deserializer);
     var var_freeBytes = sse_decode_i_64(deserializer);
@@ -1984,6 +1986,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       settingsProblem: var_settingsProblem,
       damage: var_damage,
       lostNotice: var_lostNotice,
+      lostBytes: var_lostBytes,
       imagesBytes: var_imagesBytes,
       otherBytes: var_otherBytes,
       freeBytes: var_freeBytes,
@@ -2690,6 +2693,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.settingsProblem, serializer);
     sse_encode_opt_String(self.damage, serializer);
     sse_encode_opt_String(self.lostNotice, serializer);
+    sse_encode_i_64(self.lostBytes, serializer);
     sse_encode_i_64(self.imagesBytes, serializer);
     sse_encode_i_64(self.otherBytes, serializer);
     sse_encode_i_64(self.freeBytes, serializer);

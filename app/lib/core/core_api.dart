@@ -7,6 +7,7 @@ export '../bridge/api.dart'
         CatalogKind,
         ConfirmPrompt,
         DeviceReport,
+        DriveCheck,
         DownloadEvent,
         DownloadState,
         DownloadedFile,
@@ -28,6 +29,11 @@ export '../bridge/api.dart'
 /// can be tested without the native library.
 abstract interface class CoreApi {
   Future<bridge.DeviceReport> probeUsb(int usbFd);
+
+  /// How far the core has come reading the folders of a drive, whenever
+  /// it reads them: when a drive is checked, and before an image is
+  /// deleted or moved.
+  Stream<bridge.DriveCheck> driveCheckEvents();
 
   /// The plan for an image and a kind of drive, as plan.json. A null
   /// [catalogId] stands for a file of the user's own. Throws if the
@@ -118,6 +124,9 @@ class RustCoreApi implements CoreApi {
   @override
   Future<bridge.DeviceReport> probeUsb(int usbFd) =>
       bridge.probeUsb(usbFd: usbFd);
+
+  @override
+  Stream<bridge.DriveCheck> driveCheckEvents() => bridge.driveCheckEvents();
 
   @override
   Future<String> makePlan({String? catalogId, required bridge.PlanMode mode}) =>

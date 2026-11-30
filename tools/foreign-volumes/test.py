@@ -24,7 +24,11 @@ volumes are to be tested, which does everything a user's computer would:
    result.
 
 Exits with status 1 and a line starting with FAILED when any of that does
-not hold.
+not hold. With BOOTPILOT_EXPECT_SYSTEM_MADE=1 it also fails when the
+system did not add its own folders and files to the volume (System Volume
+Information on Windows; `._` files, .fseventsd and .Spotlight-V100 on
+macOS), so that a test that has stopped covering them does not pass
+unnoticed.
 """
 
 import hashlib
@@ -408,6 +412,8 @@ def main():
     extras = image.native_extras()
     for what, present in extras.items():
         print(f"SYSTEM-MADE {what}: {'present' if present else 'ABSENT'}", flush=True)
+    if os.environ.get("BOOTPILOT_EXPECT_SYSTEM_MADE") == "1" and not all(extras.values()):
+        raise Failed("the system did not put on the volume what it was expected to")
     before = manifest(image.root)
     print(f"{len(before)} files and folders on the volume", flush=True)
     image.detach()

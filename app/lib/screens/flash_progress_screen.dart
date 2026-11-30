@@ -85,6 +85,7 @@ class FlashProgressScreen extends StatelessWidget {
             'Setting up',
             'Checking the Ventoy file',
           ),
+          FlashState.checkingDrive => ('Checking', 'Checking $driveName'),
           FlashState.partitioning => ('Setting up', 'Preparing $driveName'),
           FlashState.formatting => ('Setting up', 'Formatting $driveName'),
           FlashState.done => ('Finished', 'The drive is ready'),

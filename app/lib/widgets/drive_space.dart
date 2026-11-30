@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/core_api.dart';
 import '../format.dart';
 import '../theme.dart';
+import 'notice.dart';
 
 /// How the space of a multiboot drive divides: the images in its images
 /// folder, everything else that is on it, and what is free.
@@ -22,10 +23,12 @@ class DriveSpace extends StatelessWidget {
         scheme.primary,
       ),
       ('Other files', library.otherBytes, scheme.onSurfaceVariant),
+      if (library.lostBytes > 0)
+        ('Lost, belongs to no file', library.lostBytes, scheme.error),
       ('Free', library.freeBytes, scheme.surfaceContainerHighest),
     ];
 
-    return Semantics(
+    final bar = Semantics(
       container: true,
       label: [
         for (final (label, bytes, _) in parts) '$label: ${formatBytes(bytes)}',
@@ -80,6 +83,20 @@ class DriveSpace extends StatelessWidget {
           ],
         ),
       ),
+    );
+    if (library.lostNotice == null) return bar;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        bar,
+        const SizedBox(height: 12),
+        Notice(
+          tone: NoticeTone.neutral,
+          icon: Icons.info_outline,
+          title: 'Some space on this drive is lost',
+          body: library.lostNotice!,
+        ),
+      ],
     );
   }
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bootpilot/app.dart';
 import 'package:bootpilot/core/core_api.dart';
 import 'package:bootpilot/platform/platform_bridge.dart';
@@ -384,6 +386,7 @@ void main() {
         freeBytes: 30000000000,
         roomBytes: 30000000000,
         totalBytes: 30700000000,
+        lostBytes: 0,
       ),
     );
     await pumpApp(tester);
@@ -413,15 +416,125 @@ void main() {
         freeBytes: 24000000000,
         roomBytes: 24000000000,
         totalBytes: 30700000000,
+        lostBytes: 0,
       ),
     );
     await pumpApp(tester);
     await chooseDrive(tester);
     expect(
-      find.text('This drive needs repair before it can be changed'),
+      find.text('Nothing on this drive can be changed as it is'),
       findsOneWidget,
     );
     expect(find.text(damage), findsOneWidget);
+  });
+
+  testWidgets(
+    'space that belongs to no file is shown with how to get it back',
+    (tester) async {
+      const notice =
+          '5.0 MB of this drive is marked as used but belongs to no file. '
+          'Repairing the drive on a computer gives the space back.';
+      core.nextReport = report(
+        multiboot: const Library(
+          folder: 'BootPilot',
+          images: [LibraryItem(name: 'ubuntu.iso', bytes: 6200000000)],
+          loose: [],
+          lostNotice: notice,
+          lostBytes: 5000000,
+          imagesBytes: 6200000000,
+          otherBytes: 1000000,
+          freeBytes: 24000000000,
+          roomBytes: 24000000000,
+          totalBytes: 30700000000,
+        ),
+      );
+      await pumpApp(tester);
+      await chooseDrive(tester);
+
+      final token = find.byKey(const ValueKey('token-drive'));
+      await tester.ensureVisible(token);
+      await tester.pumpAndSettle();
+      await tester.tap(token);
+      await tester.pumpAndSettle();
+      final sheet = find.byType(BottomSheet);
+      for (final line in [
+        'Lost, belongs to no file',
+        '5.0 MB',
+        'Some space on this drive is lost',
+        notice,
+      ]) {
+        expect(
+          find.descendant(of: sheet, matching: find.text(line)),
+          findsOneWidget,
+          reason: line,
+        );
+      }
+      // Nothing is refused because of it.
+      expect(
+        find.text('Nothing on this drive can be changed as it is'),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets('while a drive is checked the app says so and how far it is', (
+    tester,
+  ) async {
+    core.nextReport = report(multiboot: library);
+    core.nextDriveChecks = const [
+      DriveCheck(folders: 1234, message: '1,234 folders read'),
+    ];
+    final gate = core.checkGate = Completer<void>();
+    await pumpApp(tester);
+
+    final token = find.byKey(const ValueKey('token-drive'));
+    await tester.ensureVisible(token);
+    await tester.pumpAndSettle();
+    await tester.tap(token);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'SanDisk Ultra'));
+    // The check is under way: the spinner keeps the app from settling.
+    for (var step = 0; step < 10; step++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('Checking drive'), findsOneWidget);
+    expect(find.text('1,234 folders read'), findsOneWidget);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Checking drive'), findsNothing);
+    expect(find.text('1,234 folders read'), findsNothing);
+
+    // The same before an image is deleted: the drive is read first.
+    final again = core.checkGate = Completer<void>();
+    final delete = find.byTooltip('Delete ubuntu.iso');
+    await tester.ensureVisible(delete);
+    await tester.pumpAndSettle();
+    await tester.tap(delete);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    for (var step = 0; step < 10; step++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('Checking drive'), findsOneWidget);
+    expect(find.text('1,234 folders read'), findsOneWidget);
+    again.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Checking drive'), findsNothing);
+  });
+
+  testWidgets('a job that reads the drive first says that it is checking it', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await startJob(tester);
+    core.events.add(
+      jobEvent(FlashState.checkingDrive, message: '310 folders read'),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('CHECKING'), findsOneWidget);
+    expect(find.text('Checking the drive'), findsOneWidget);
+    expect(find.text('310 folders read'), findsOneWidget);
   });
 
   testWidgets('the drive sheet shows how the space of the drive is used', (

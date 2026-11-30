@@ -186,6 +186,9 @@ pub struct Library {
     /// file; says how much and how to get it back. Nothing is refused
     /// because of it.
     pub lost_notice: Option<String>,
+    /// How much space that is. It is part of neither the images nor the
+    /// other files nor the free space.
+    pub lost_bytes: i64,
     /// Space taken by the images in the folder.
     pub images_bytes: i64,
     /// Space taken by other files: the user's own, and images outside
@@ -221,6 +224,7 @@ impl From<bootpilot_ventoy::library::Library> for Library {
             }),
             damage,
             lost_notice,
+            lost_bytes: signed(library.lost_bytes),
             images_bytes: signed(library.images_bytes),
             other_bytes: signed(library.other_bytes),
             free_bytes: signed(library.free_bytes),

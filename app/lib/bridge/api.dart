@@ -732,6 +732,10 @@ class Library {
   /// because of it.
   final String? lostNotice;
 
+  /// How much space that is. It is part of neither the images nor the
+  /// other files nor the free space.
+  final PlatformInt64 lostBytes;
+
   /// Space taken by the images in the folder.
   final PlatformInt64 imagesBytes;
 
@@ -752,6 +756,7 @@ class Library {
     this.settingsProblem,
     this.damage,
     this.lostNotice,
+    required this.lostBytes,
     required this.imagesBytes,
     required this.otherBytes,
     required this.freeBytes,
@@ -768,6 +773,7 @@ class Library {
       settingsProblem.hashCode ^
       damage.hashCode ^
       lostNotice.hashCode ^
+      lostBytes.hashCode ^
       imagesBytes.hashCode ^
       otherBytes.hashCode ^
       freeBytes.hashCode ^
@@ -786,6 +792,7 @@ class Library {
           settingsProblem == other.settingsProblem &&
           damage == other.damage &&
           lostNotice == other.lostNotice &&
+          lostBytes == other.lostBytes &&
           imagesBytes == other.imagesBytes &&
           otherBytes == other.otherBytes &&
           freeBytes == other.freeBytes &&

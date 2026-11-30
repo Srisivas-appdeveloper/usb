@@ -14,12 +14,18 @@ class DeviceController extends ChangeNotifier {
   final PlatformBridge platform;
 
   StreamSubscription<void>? _usbChanges;
+  StreamSubscription<DriveCheck>? _checks;
 
   /// Null until the platform has answered.
   bool? hostSupported;
   List<UsbDeviceInfo> devices = const [];
   int? selectedId;
   bool checking = false;
+
+  /// How far the core has come reading the drive's folders, while it does.
+  /// It reads all of them when a drive is checked and before it changes
+  /// anything on one, which takes a while on a drive with many.
+  DriveCheck? checkProgress;
 
   /// The core's report on the selected drive, once it has been checked.
   DeviceReport? report;
@@ -38,6 +44,11 @@ class DeviceController extends ChangeNotifier {
       failure = AppFailure.from(error);
     }
     _usbChanges = platform.usbChanges().listen((_) => refresh());
+    _checks = core.driveCheckEvents().listen((progress) {
+      if (!checking) return;
+      checkProgress = progress;
+      notifyListeners();
+    });
     await refresh();
   }
 
@@ -62,6 +73,7 @@ class DeviceController extends ChangeNotifier {
     report = null;
     failure = null;
     checking = true;
+    checkProgress = null;
     notifyListeners();
 
     try {
@@ -82,37 +94,56 @@ class DeviceController extends ChangeNotifier {
       failure = AppFailure.from(error);
     } finally {
       checking = false;
+      checkProgress = null;
       notifyListeners();
     }
   }
 
   /// Deletes an image from the images folder of the checked multiboot
-  /// drive, then reads the drive again so the report shows what is really
-  /// on it.
+  /// drive and shows what the core then finds on it.
   Future<void> deleteImage(UsbDeviceInfo device, String name) =>
       _change(device, (fd) => core.deleteLibraryImage(usbFd: fd, name: name));
 
-  /// Moves the images outside the images folder into it, then reads the
-  /// drive again. Only called once the user has agreed to it.
+  /// Moves the images outside the images folder into it and shows what
+  /// the core then finds on the drive. Only called once the user has
+  /// agreed to it.
   Future<void> moveImages(UsbDeviceInfo device) =>
       _change(device, (fd) => core.moveLibraryImages(usbFd: fd));
 
   Future<void> _change(
     UsbDeviceInfo device,
-    Future<void> Function(int fd) change,
+    Future<Library> Function(int fd) change,
   ) async {
     if (checking) return;
     checking = true;
+    checkProgress = null;
     failure = null;
     notifyListeners();
     try {
       final fd = await platform.openUsb(device.deviceId);
       try {
+        Library? left;
         try {
-          await change(fd);
+          left = await change(fd);
         } finally {
-          // Whatever happened, show the drive as it is now.
-          report = await core.probeUsb(fd);
+          // The core answers a change with what the drive holds after it.
+          // A change that failed is followed by reading the drive again:
+          // whatever happened, the drive is shown as it is now.
+          final before = report;
+          report = left != null && before != null
+              ? DeviceReport(
+                  vendor: before.vendor,
+                  product: before.product,
+                  capacityBytes: before.capacityBytes,
+                  capacityExact: before.capacityExact,
+                  capacityRounded: before.capacityRounded,
+                  blockSize: before.blockSize,
+                  removable: before.removable,
+                  blockedReason: before.blockedReason,
+                  warnings: before.warnings,
+                  multiboot: left,
+                )
+              : await core.probeUsb(fd);
         }
       } finally {
         await platform.closeUsb(device.deviceId);
@@ -121,6 +152,7 @@ class DeviceController extends ChangeNotifier {
       failure = AppFailure.from(error);
     } finally {
       checking = false;
+      checkProgress = null;
       notifyListeners();
     }
   }
@@ -128,6 +160,7 @@ class DeviceController extends ChangeNotifier {
   @override
   void dispose() {
     _usbChanges?.cancel();
+    _checks?.cancel();
     super.dispose();
   }
 }

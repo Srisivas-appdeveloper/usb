@@ -69,6 +69,16 @@ What is tested, and how:
   deleted. A drive with a bootable image outside the images folder must
   start the one inside it, in BIOS and UEFI mode; without the setting, as
   a control, it starts the other.
+- In CI, on GitHub's Windows and macOS runners ("Volumes made by Windows
+  and macOS", `tools/foreign-volumes/test.py`): the system formats an
+  exFAT volume, in a VHD or a disk image, and fills it through its own
+  driver with some thousands of files, long and non-ASCII names, deleted
+  files, files in pieces, and what it adds without being asked (System
+  Volume Information, `._` files, `.fseventsd`, `.Spotlight-V100`). The
+  examination must pass every such volume. The driver then adds, replaces
+  and deletes files, among them ones the system wrote, and the system
+  mounts the volume again: `chkdsk` or `fsck_exfat` must find nothing, and
+  every file must have the contents it should.
 - On a desktop, against a local server that drops connections, changes
   files and refuses requests: the downloader.
 - In CI, in the Android VM over its real network: the app downloads a
@@ -122,7 +132,7 @@ by Ventoy but not listed by the app.
 | `app/lib` | Flutter UI; `app/lib/bridge` is generated |
 | `app/android` | Kotlin: USB permission and connection, flash service, download keeper, Microsoft link capture, file picker |
 | `core/fuzz` | Fuzz targets and their seed inputs; built on their own with a nightly toolchain |
-| `tools` | Policy and APK size checks, bridge regeneration, the catalog checker, and `virtual-usb/`: the virtual machine tests |
+| `tools` | Policy and APK size checks, bridge regeneration, the catalog checker, `virtual-usb/`: the virtual machine tests, and `foreign-volumes/`: the test against volumes made by Windows and macOS |
 
 ## Safety rules enforced in Rust
 
@@ -148,7 +158,12 @@ by Ventoy but not listed by the app.
   itself is refused with `VOLUME_DAMAGED` and the advice to repair it on a
   computer; adding, deleting and moving all stop there, having written
   nothing. (Space that is marked as used and belongs to no file, which an
-  interrupted copy leaves, is let pass: it cannot lead a write astray.)
+  interrupted copy leaves, is let pass: it cannot lead a write astray. The
+  app shows how much there is and says that a repair on a computer gives
+  it back.) The examination reads every folder, which takes a while on a
+  drive with many; the app shows "Checking drive" and how many folders
+  have been read. Beyond 1 GiB of folders, some 8,000 on a large drive, it
+  gives up and the change is refused with `TOO_MANY_FOLDERS`.
 - On a multiboot drive, images are listed, added and deleted only in the
   `/BootPilot` folder. Outside it the core writes one thing, the search
   folder in `ventoy/ventoy.json`, and moves images from the top folder into

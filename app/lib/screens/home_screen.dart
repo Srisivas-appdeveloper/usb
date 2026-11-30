@@ -256,6 +256,7 @@ class HomeScreen extends StatelessWidget {
                     _LibraryList(
                       library: library,
                       busy: devices.checking,
+                      progress: devices.checkProgress?.message,
                       onDelete: (name) => devices.deleteImage(target!, name),
                       onMove: () => devices.moveImages(target!),
                     ),
@@ -337,7 +338,9 @@ class HomeScreen extends StatelessWidget {
           : 'USB drives: $count connected, none chosen';
     }
     if (devices.checking) {
-      return 'USB drive: ${selected.label}, reading the drive';
+      final progress = devices.checkProgress?.message;
+      return 'USB drive: ${selected.label}, checking the drive'
+          '${progress == null ? '' : ', $progress'}';
     }
     if (report == null) {
       return 'USB drive: ${selected.label}, could not be read';
@@ -476,7 +479,9 @@ class _StickBody extends StatelessWidget {
             child: CircularProgressIndicator(strokeWidth: 3),
           ),
           const SizedBox(height: 12),
-          Text('Reading the drive', style: muted),
+          Text('Checking drive', style: muted),
+          if (devices.checkProgress != null)
+            Text(devices.checkProgress!.message, style: factStyle(context)),
         ] else
           Text(
             'Tap to try again',
@@ -692,12 +697,17 @@ class _LibraryList extends StatelessWidget {
   const _LibraryList({
     required this.library,
     required this.busy,
+    required this.progress,
     required this.onDelete,
     required this.onMove,
   });
 
   final Library library;
   final bool busy;
+
+  /// How far the check of the drive has come that precedes a change,
+  /// while one is under way.
+  final String? progress;
   final void Function(String name) onDelete;
   final VoidCallback onMove;
 
@@ -802,12 +812,29 @@ class _LibraryList extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         DriveSpace(library: library),
+        if (busy) ...[
+          const SizedBox(height: 16),
+          Semantics(
+            liveRegion: true,
+            container: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Checking drive', style: theme.textTheme.labelLarge),
+                if (progress != null)
+                  Text(progress!, style: factStyle(context)),
+                const SizedBox(height: 8),
+                const LinearProgressIndicator(),
+              ],
+            ),
+          ),
+        ],
         if (library.damage != null) ...[
           const SizedBox(height: 16),
           Notice(
             tone: NoticeTone.error,
             icon: Icons.report_problem_outlined,
-            title: 'This drive needs repair before it can be changed',
+            title: 'Nothing on this drive can be changed as it is',
             body: library.damage!,
           ),
         ],
