@@ -1709,6 +1709,22 @@ fn examining_a_volume_with_thousands_of_files_reads_its_folders_and_little_else(
     // in pieces is read 64 KiB at a time.
     assert!(counting.bytes < 14 << 20, "{} bytes read", counting.bytes);
     assert!(counting.reads < 300, "{} reads", counting.reads);
+
+    // Whoever watches is told after every folder how far it has come.
+    let mut seen = Vec::new();
+    let checked = volume
+        .verify(&mut stick.device, &mut |progress| seen.push(progress))
+        .unwrap();
+    assert_eq!((checked.folders, checked.lost_bytes), (101, 0));
+    assert_eq!(seen.len(), 101);
+    assert_eq!(seen[0].folders, 1);
+    assert_eq!(
+        seen[100],
+        Progress {
+            folders: 101,
+            bytes: 101 * 128 * 1024
+        }
+    );
     stick.assert_fsck_clean();
 }
 
@@ -1777,7 +1793,7 @@ fn a_volume_that_contradicts_itself_is_not_written_to() {
         let mut volume = damaged.stick.open();
         let device = &mut damaged.stick.device;
 
-        let found = volume.verify(device);
+        let found = volume.verify(device, &mut |_| {}).map(drop);
         match &found {
             Err(ExfatError::Damaged(problem)) => {
                 assert!(problem.contains(why), "{what}: {problem}")
@@ -1864,7 +1880,9 @@ fn clusters_in_use_that_belong_to_nothing_are_no_reason_to_refuse() {
 
     let volume = damaged.stick.open();
     let free = volume.free_bytes();
-    assert_eq!(volume.verify(&mut damaged.stick.device), Ok(()));
+    assert!(volume
+        .verify(&mut damaged.stick.device, &mut |_| {})
+        .is_ok());
     damaged.stick.add("more.iso", &[1; 5000]).unwrap();
     let mut volume = damaged.stick.open();
     volume
@@ -1986,7 +2004,7 @@ fn what_fsck_would_fault_is_read_and_not_written_to() {
             }
             other => panic!("{why}: {other:?}"),
         };
-        refused(volume.verify(device));
+        refused(volume.verify(device, &mut |_| {}).map(drop));
         refused(volume.allocate(device, None, "new.iso", 10).map(drop));
         refused(volume.delete(device, None, "victim.iso"));
         refused(volume.create_folder(device, "New", NOW));
@@ -1995,4 +2013,92 @@ fn what_fsck_would_fault_is_read_and_not_written_to() {
             "{why}: the volume was written to"
         );
     }
+}
+
+impl Damaged {
+    /// Marks clusters as in use in the allocation bitmap, by their index.
+    fn mark_used(&mut self, indexes: std::ops::Range<u32>) {
+        let root = self.stick.sectors(self.cluster(self.root_cluster), 1);
+        let entry = root
+            .chunks(ENTRY_LEN)
+            .find(|entry| entry[0] == ENTRY_BITMAP)
+            .unwrap();
+        let at = self.cluster(u32::from_le_bytes(entry[20..24].try_into().unwrap()));
+        let mut bitmap = self.stick.sectors(at, self.cluster_sectors);
+        for index in indexes {
+            bitmap[index as usize / 8] |= 1 << (index % 8);
+        }
+        self.stick.put(at, &bitmap);
+    }
+}
+
+#[test]
+fn space_that_belongs_to_no_file_is_counted_and_stops_nothing() {
+    // What a copy leaves that was cut short between marking its clusters
+    // and recording the file: three clusters in use, and nobody's.
+    let mut damaged = Damaged::new();
+    let boot = damaged.stick.sectors(0, 1);
+    let clusters = u32::from_le_bytes(boot[92..96].try_into().unwrap());
+    damaged.mark_used(clusters - 3..clusters);
+
+    let mut volume = damaged.stick.open();
+    let cluster = volume.cluster_bytes();
+    let device = &mut damaged.stick.device;
+    let checked = volume.verify(device, &mut |_| {}).unwrap();
+    assert_eq!(checked.lost_bytes, 3 * cluster);
+
+    // The volume is changed as any other, and the lost space is neither
+    // handed out nor freed.
+    volume.delete(device, None, "victim.iso").unwrap();
+    let free = volume.free_bytes();
+    assert!(matches!(
+        volume.allocate(device, None, "all of it.iso", free + 1),
+        Err(ExfatError::NoSpace { .. })
+    ));
+    let allocation = volume.allocate(device, None, "new.iso", free).unwrap();
+    volume.commit(device, &allocation, NOW).unwrap();
+    let checked = damaged
+        .stick
+        .open()
+        .verify(&mut damaged.stick.device, &mut |_| {})
+        .unwrap();
+    assert_eq!(checked.lost_bytes, 3 * cluster);
+}
+
+#[test]
+fn a_volume_with_more_folders_than_are_read_is_refused_and_says_so() {
+    // One folder made to claim more than the gibibyte of folders that is
+    // read before a change: 8,193 clusters of 128 KiB, all marked as in
+    // use. That is refused before the folder is read.
+    let mut stick = Stick::formatted(1200, 256);
+    stick
+        .open()
+        .create_folder(&mut stick.device, "Huge", NOW)
+        .unwrap();
+    let mut damaged = Damaged::of(stick);
+    let claimed = 8193u32;
+    let mut first = 0;
+    damaged.edit_file(|stream| {
+        first = u32::from_le_bytes(stream[20..24].try_into().unwrap());
+        let size = (u64::from(claimed) * 128 * 1024).to_le_bytes();
+        stream[8..16].copy_from_slice(&size);
+        stream[24..32].copy_from_slice(&size);
+    });
+    damaged.mark_used(first - 2..first - 2 + claimed);
+    let before = damaged.stick.sectors(0, 4096);
+
+    let mut volume = damaged.stick.open();
+    let device = &mut damaged.stick.device;
+    let too_many = ExfatError::TooManyFolders { limit: 1 << 30 };
+    let refusal = Err(too_many.clone());
+    assert_eq!(volume.verify(device, &mut |_| {}).map(drop), refusal);
+    assert_eq!(
+        volume.allocate(device, None, "new.iso", 10).map(drop),
+        refusal
+    );
+    assert_eq!(volume.create_folder(device, "New", NOW), refusal);
+    assert!(too_many
+        .to_string()
+        .starts_with("the drive has too many folders to check"));
+    assert!(before == damaged.stick.sectors(0, 4096));
 }

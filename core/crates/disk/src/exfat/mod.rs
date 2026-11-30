@@ -10,7 +10,7 @@ mod format;
 mod upcase;
 mod volume;
 
-pub use check::{Item, Kind};
+pub use check::{Checked, Item, Kind, Progress};
 pub use format::{capacity_when_empty, format, FormatOptions};
 pub use volume::{check_name, Allocation, Extent, FileInfo, Volume, MAX_FOLDER_BYTES};
 
@@ -56,6 +56,12 @@ pub enum ExfatError {
     /// The volume could not be examined to the end.
     #[error("the drive's file system could not be checked: {0}")]
     Unchecked(String),
+    /// The volume has more folders than are read before a change.
+    #[error(
+        "the drive has too many folders to check: reading them all, which comes before \
+         every change, stops at {limit} bytes of folders"
+    )]
+    TooManyFolders { limit: u64 },
     #[error("\"{name}\" is {size} bytes, more than the {limit} bytes that can be handled")]
     TooLarge { name: String, size: u64, limit: u64 },
     #[error("an empty file cannot be added")]

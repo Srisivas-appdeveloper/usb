@@ -70,7 +70,7 @@ fuzz_target!(|data: &[u8]| {
         }
         match input.byte() % 5 {
             0 => {
-                let _ = read_library(&mut drive);
+                let _ = read_library(&mut drive, &mut |_| {});
             }
             1 => {
                 // The steps of the job that adds an image. Once the image
@@ -85,7 +85,7 @@ fuzz_target!(|data: &[u8]| {
                     continue;
                 };
                 let watch = Watch::begin(&mut drive);
-                let checked = library::check_add(&mut drive, &volume, &file, bytes);
+                let checked = library::check_add(&mut drive, &volume, &file, bytes, &mut |_| {});
                 watch.end(&mut drive, false, &[], 0);
                 if checked.is_err() {
                     continue;
@@ -96,7 +96,7 @@ fuzz_target!(|data: &[u8]| {
                 watch.end(&mut drive, true, &[""], 2);
                 library::check_room(&volume, &pending, bytes)
                     .expect("an image that passed the check has room");
-                let before = library::list(&mut drive).expect("listed").images.len();
+                let before = library::list(&mut drive, &mut |_| {}).expect("listed").images.len();
                 add_file(
                     &mut drive,
                     &mut volume,
@@ -109,21 +109,21 @@ fuzz_target!(|data: &[u8]| {
                 library::finish(&mut drive, &mut volume, &pending, 1_795_861_231)
                     .expect("the settings of an image that passed the check are written");
                 watch.end(&mut drive, true, &[library::CONFIG_FOLDER], 1);
-                let found = library::list(&mut drive).expect("listed");
+                let found = library::list(&mut drive, &mut |_| {}).expect("listed");
                 assert!(found.menu_limited && found.images.len() >= before);
             }
             2 => {
                 let file = name(&mut input);
                 if !intact {
-                    let _ = delete_image(&mut drive, &file);
+                    let _ = delete_image(&mut drive, &file, &mut |_| {});
                     continue;
                 }
                 let watch = Watch::begin(&mut drive);
-                let deleted = delete_image(&mut drive, &file);
+                let deleted = delete_image(&mut drive, &file, &mut |_| {});
                 watch.end(&mut drive, deleted.is_ok(), &[library::IMAGES_FOLDER], 1);
             }
             3 => {
-                if let Ok(found) = library::list(&mut drive) {
+                if let Ok(found) = library::list(&mut drive, &mut |_| {}) {
                     assert!(found.free_bytes <= found.total_bytes);
                     assert!(found.room_bytes <= found.free_bytes);
                     assert!(found.other_bytes <= found.total_bytes);
@@ -132,11 +132,11 @@ fuzz_target!(|data: &[u8]| {
             }
             _ => {
                 if !intact {
-                    let _ = move_images(&mut drive);
+                    let _ = move_images(&mut drive, &mut |_| {});
                     continue;
                 }
                 let watch = Watch::begin(&mut drive);
-                let moved = move_images(&mut drive);
+                let moved = move_images(&mut drive, &mut |_| {});
                 // The two folders, the settings, and every image moved.
                 watch.end(
                     &mut drive,

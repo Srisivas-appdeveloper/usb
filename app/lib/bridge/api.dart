@@ -6,9 +6,9 @@
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `downloads`, `event`, `from_device`, `item`, `manager`, `new`, `open_usb`, `signed`, `start`, `storage`, `stored_path`, `stored`, `take_file`
+// These functions are ignored because they are not marked as `pub`: `downloads`, `drive_check_watcher`, `event`, `from_device`, `item`, `manager`, `new`, `open_usb`, `signed`, `start`, `storage`, `stored_path`, `stored`, `take_file`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Downloads`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 /// Sets the directory holding the resumable job record. Call once at start.
 Future<void> initCore({
@@ -69,6 +69,12 @@ Future<Library> deleteLibraryImage({
 /// drive changes. Only ever called because the user asked for it.
 Future<Library> moveLibraryImages({required int usbFd}) =>
     RustLib.instance.api.crateApiMoveLibraryImages(usbFd: usbFd);
+
+/// Streams the progress of reading a drive's folders, for every drive
+/// that is checked, deleted from or moved on from now on. A later call
+/// takes the stream over from an earlier one.
+Stream<DriveCheck> driveCheckEvents() =>
+    RustLib.instance.api.crateApiDriveCheckEvents();
 
 /// The Ventoy release multiboot drives are set up with.
 VentoyRelease ventoyRelease() => RustLib.instance.api.crateApiVentoyRelease();
@@ -503,10 +509,36 @@ class DownloadedFile {
           bytes == other.bytes;
 }
 
+/// How far the reading of a drive's folders has come. Every folder is
+/// read before anything on a multiboot drive is changed, and when a drive
+/// is checked.
+class DriveCheck {
+  final int folders;
+
+  /// The same, as a text to show.
+  final String message;
+
+  const DriveCheck({required this.folders, required this.message});
+
+  @override
+  int get hashCode => folders.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DriveCheck &&
+          runtimeType == other.runtimeType &&
+          folders == other.folders &&
+          message == other.message;
+}
+
 enum FlashState {
   queued,
   verifyingDownload,
   awaitingConfirm,
+
+  /// Reading every folder of the drive before anything on it changes.
+  checkingDrive,
   partitioning,
   formatting,
   writing,
@@ -690,10 +722,15 @@ class Library {
   /// cannot; no image can be added until that is put right.
   final String? settingsProblem;
 
-  /// What is inconsistent about the drive's file system and what to do
-  /// about it, if anything is. Nothing can be added, deleted or moved
-  /// on such a drive: the core refuses to write to it.
+  /// Why the core refuses to write to the drive and what to do about
+  /// it, if it does: the file system is inconsistent, or has too many
+  /// folders to check. Nothing can be added, deleted or moved then.
   final String? damage;
+
+  /// Set when space on the drive is marked as used and belongs to no
+  /// file; says how much and how to get it back. Nothing is refused
+  /// because of it.
+  final String? lostNotice;
 
   /// Space taken by the images in the folder.
   final PlatformInt64 imagesBytes;
@@ -714,6 +751,7 @@ class Library {
     this.looseNotice,
     this.settingsProblem,
     this.damage,
+    this.lostNotice,
     required this.imagesBytes,
     required this.otherBytes,
     required this.freeBytes,
@@ -729,6 +767,7 @@ class Library {
       looseNotice.hashCode ^
       settingsProblem.hashCode ^
       damage.hashCode ^
+      lostNotice.hashCode ^
       imagesBytes.hashCode ^
       otherBytes.hashCode ^
       freeBytes.hashCode ^
@@ -746,6 +785,7 @@ class Library {
           looseNotice == other.looseNotice &&
           settingsProblem == other.settingsProblem &&
           damage == other.damage &&
+          lostNotice == other.lostNotice &&
           imagesBytes == other.imagesBytes &&
           otherBytes == other.otherBytes &&
           freeBytes == other.freeBytes &&

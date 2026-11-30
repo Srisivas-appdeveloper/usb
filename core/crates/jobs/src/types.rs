@@ -9,6 +9,8 @@ pub enum JobState {
     /// Checking a downloaded file before it is used.
     VerifyingDownload,
     AwaitingConfirm,
+    /// Reading every folder of a drive before anything on it is changed.
+    CheckingDrive,
     Partitioning,
     Formatting,
     Writing,
@@ -50,6 +52,7 @@ pub enum ErrorCode {
     FormatFailed,
     FilesystemError,
     VolumeDamaged,
+    TooManyFolders,
     NoSpace,
     ImageNameInvalid,
     ImageExists,
@@ -82,6 +85,7 @@ impl ErrorCode {
             ErrorCode::FormatFailed => "FORMAT_FAILED",
             ErrorCode::FilesystemError => "FILESYSTEM_ERROR",
             ErrorCode::VolumeDamaged => "VOLUME_DAMAGED",
+            ErrorCode::TooManyFolders => "TOO_MANY_FOLDERS",
             ErrorCode::NoSpace => "NO_SPACE",
             ErrorCode::ImageNameInvalid => "IMAGE_NAME_INVALID",
             ErrorCode::ImageExists => "IMAGE_EXISTS",
@@ -167,6 +171,12 @@ impl ErrorCode {
                  because that could destroy files on it. Repair the drive on a computer \
                  (Windows: chkdsk /f, macOS: First Aid in Disk Utility, Linux: fsck.exfat), \
                  then try again."
+            }
+            ErrorCode::TooManyFolders => {
+                "Before BootPilot changes anything on a drive it reads every folder on it, \
+                 and this drive has more folders than it reads. Nothing was written. Add and \
+                 delete this drive's images with a computer, or move folders off the drive \
+                 and try again."
             }
             ErrorCode::NoSpace => "Delete an image from the drive, or use a larger drive.",
             ErrorCode::ImageNameInvalid => {

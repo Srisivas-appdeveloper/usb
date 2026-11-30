@@ -136,28 +136,29 @@ fn copy(
 
 fn delete(stick: &str, name: &str) -> Result<(), String> {
     let mut device = open_stick(stick)?;
-    let left = multiboot::delete_image(&mut device, name).map_err(|error| describe(&error))?;
+    let left = multiboot::delete_image(&mut device, name, &mut |_| {})
+        .map_err(|error| describe(&error))?;
     println!("deleted {name}; {} bytes free", left.free_bytes);
     Ok(())
 }
 
 fn move_images(stick: &str) -> Result<(), String> {
     let mut device = open_stick(stick)?;
-    let now = multiboot::move_images(&mut device).map_err(|error| describe(&error))?;
+    let now = multiboot::move_images(&mut device, &mut |_| {}).map_err(|error| describe(&error))?;
     println!("moved; {} images in the folder", now.images.len());
     Ok(())
 }
 
 /// Prints what the app would know about the drive: `state` and, for a
 /// drive it can manage, how its space is used (`free`, `room` for one more
-/// image, `images`, `other`, `total`, all in bytes), whether the boot
+/// image, `images`, `other`, `lost`, `total`, all in bytes), whether the boot
 /// `menu` is `limited` to the images folder or shows the `whole-drive`,
 /// one `image SIZE NAME` line per image in the folder and one
 /// `loose SIZE NAME` line per image outside it. A `damage` line says what
 /// is inconsistent about the file system, if anything is.
 fn list(stick: &str) -> Result<(), String> {
     let mut device = open_stick(stick)?;
-    match multiboot::read_library(&mut device).map_err(|error| describe(&error))? {
+    match multiboot::read_library(&mut device, &mut |_| {}).map_err(|error| describe(&error))? {
         LibraryState::NotVentoy => println!("state not-ventoy"),
         LibraryState::Unsupported(why) => println!("state unsupported\nwhy {why}"),
         LibraryState::Unreadable(why) => println!("state unreadable\nwhy {why}"),
@@ -167,6 +168,7 @@ fn list(stick: &str) -> Result<(), String> {
             println!("room {}", library.room_bytes);
             println!("images {}", library.images_bytes);
             println!("other {}", library.other_bytes);
+            println!("lost {}", library.lost_bytes);
             println!("total {}", library.total_bytes);
             println!(
                 "menu {}",

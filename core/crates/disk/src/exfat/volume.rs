@@ -18,6 +18,7 @@ use std::cell::Cell;
 
 use bootpilot_usbio::BlockDevice;
 
+use super::check::{Checked, Progress};
 use super::{
     boot_checksum, entry_set_checksum, read_sectors, table_checksum, timestamp, upcase,
     write_sectors, ExfatError, Region, BOOT_REGION_SECTORS, ENTRY_BITMAP, ENTRY_FILE, ENTRY_IN_USE,
@@ -113,7 +114,7 @@ pub struct Volume {
     pub(super) upcase_clusters: Vec<u32>,
     /// Whether the whole volume has been examined and found consistent
     /// since it was opened or last changed. Nothing is written before.
-    sound: Cell<bool>,
+    sound: Cell<Option<Checked>>,
     /// What the volume's boot region and its own files say that the
     /// specification does not allow, if anything. The volume can be read
     /// all the same, and is not written to.
@@ -184,7 +185,7 @@ impl Volume {
             root_clusters: Vec::new(),
             bitmap_clusters: Vec::new(),
             upcase_clusters: Vec::new(),
-            sound: Cell::new(false),
+            sound: Cell::new(None),
             changing: Cell::new(false),
             fault: None,
             bitmap: Vec::new(),
@@ -1284,7 +1285,7 @@ impl Volume {
     fn write(&self, device: &mut dyn BlockDevice, lba: u64, data: &[u8]) -> Result<(), ExfatError> {
         // No path leads here without the examination; this makes sure
         // that none ever does.
-        if !self.sound.get() {
+        if self.sound.get().is_none() {
             return Err(ExfatError::Unchecked(
                 "a write was attempted before the volume was examined".into(),
             ));
@@ -1485,15 +1486,28 @@ impl Volume {
     /// starts here; an inconsistent volume stops it before anything is
     /// written.
     fn require_sound(&self, device: &mut dyn BlockDevice) -> Result<(), ExfatError> {
+        self.check(device, &mut |_| {}).map(drop)
+    }
+
+    /// Examines the whole volume like [`Volume::verify`], unless that has
+    /// been done since it was opened or a change to it was left
+    /// unfinished; then it answers with what was found that time. Passing
+    /// is what allows the volume to be written to.
+    pub fn check(
+        &self,
+        device: &mut dyn BlockDevice,
+        watch: &mut dyn FnMut(Progress),
+    ) -> Result<Checked, ExfatError> {
         if self.changing.get() {
-            self.sound.set(false);
+            self.sound.set(None);
         }
-        if !self.sound.get() {
-            self.verify(device)?;
-            self.sound.set(true);
-            self.changing.set(false);
+        if let Some(checked) = self.sound.get() {
+            return Ok(checked);
         }
-        Ok(())
+        let checked = self.verify(device, watch)?;
+        self.sound.set(Some(checked));
+        self.changing.set(false);
+        Ok(checked)
     }
 
     fn set_dirty(&self, device: &mut dyn BlockDevice, dirty: bool) -> Result<(), ExfatError> {

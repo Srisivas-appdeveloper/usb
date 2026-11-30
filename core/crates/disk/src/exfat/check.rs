@@ -27,7 +27,8 @@
 //! They are what a copy leaves behind when the drive is pulled out at the
 //! wrong moment, they waste space, and no operation here can be led by
 //! them to touch a file: space for new data is only ever taken from
-//! clusters marked as free.
+//! clusters marked as free. The examination counts them, so that the user
+//! can be told that space is lost and how to get it back.
 
 use bootpilot_usbio::BlockDevice;
 
@@ -48,6 +49,23 @@ const MAX_DEPTH: usize = 256;
 /// The FAT is read this many sectors at a time.
 const FAT_WINDOW_SECTORS: u64 = 128;
 const FLAG_ALLOCATION_POSSIBLE: u8 = 0x01;
+
+/// How far an examination has come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Progress {
+    /// Folders read so far.
+    pub folders: u64,
+    /// Bytes of folders read so far.
+    pub bytes: u64,
+}
+
+/// What an examination found out about a volume that is consistent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Checked {
+    pub folders: u64,
+    /// Space that is marked as in use and belongs to no file or folder.
+    pub lost_bytes: u64,
+}
 
 /// What a run of clusters on a volume is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,16 +110,20 @@ struct Pending {
 impl Volume {
     /// Examines the whole volume. `Ok` means its folders, its FAT and its
     /// allocation bitmap agree with each other; nothing is written either
-    /// way.
-    pub fn verify(&self, device: &mut dyn BlockDevice) -> Result<(), ExfatError> {
-        self.examine(device, None)
+    /// way. `watch` is told after every folder how far it has come.
+    pub fn verify(
+        &self,
+        device: &mut dyn BlockDevice,
+        watch: &mut dyn FnMut(Progress),
+    ) -> Result<Checked, ExfatError> {
+        self.examine(device, None, watch)
     }
 
     /// Examines the whole volume like [`Volume::verify`] and lists
     /// everything on it with its clusters.
     pub fn census(&self, device: &mut dyn BlockDevice) -> Result<Vec<Item>, ExfatError> {
         let mut items = Vec::new();
-        self.examine(device, Some(&mut items))?;
+        self.examine(device, Some(&mut items), &mut |_| {})?;
         Ok(items)
     }
 
@@ -109,18 +131,21 @@ impl Volume {
         &self,
         device: &mut dyn BlockDevice,
         items: Option<&mut Vec<Item>>,
-    ) -> Result<(), ExfatError> {
-        self.walk(device, items).map_err(|error| match error {
-            ExfatError::Corrupt(why) => ExfatError::Damaged(why),
-            other => other,
-        })
+        watch: &mut dyn FnMut(Progress),
+    ) -> Result<Checked, ExfatError> {
+        self.walk(device, items, watch)
+            .map_err(|error| match error {
+                ExfatError::Corrupt(why) => ExfatError::Damaged(why),
+                other => other,
+            })
     }
 
     fn walk(
         &self,
         device: &mut dyn BlockDevice,
         mut items: Option<&mut Vec<Item>>,
-    ) -> Result<(), ExfatError> {
+        watch: &mut dyn FnMut(Progress),
+    ) -> Result<Checked, ExfatError> {
         if let Some(fault) = &self.fault {
             return Err(ExfatError::Corrupt(fault.clone()));
         }
@@ -162,6 +187,7 @@ impl Volume {
         }
 
         let mut budget = MAX_FOLDER_DATA;
+        let mut progress = Progress::default();
         let mut waiting = vec![Pending {
             path: String::new(),
             depth: 0,
@@ -169,6 +195,9 @@ impl Volume {
         }];
         while let Some(folder) = waiting.pop() {
             let data = self.read_entries(device, &folder.clusters, &mut budget)?;
+            progress.folders += 1;
+            progress.bytes += data.len() as u64;
+            watch(progress);
             check_kinds(&data, folder.depth == 0, &folder.path)?;
             for found in self.scan(&data)? {
                 let path = if folder.path.is_empty() {
@@ -206,7 +235,13 @@ impl Volume {
                 }
             }
         }
-        Ok(())
+        let lost = (0..self.cluster_count)
+            .filter(|&index| self.is_used(index) && !claims.has(index))
+            .count() as u64;
+        Ok(Checked {
+            folders: progress.folders,
+            lost_bytes: lost * self.cluster_bytes(),
+        })
     }
 
     /// Checks what one entry says about its file or folder and claims the
@@ -307,9 +342,9 @@ impl Volume {
     ) -> Result<Vec<u8>, ExfatError> {
         let bytes = clusters.len() as u64 * self.cluster_bytes();
         if bytes > *budget {
-            return Err(ExfatError::Unchecked(format!(
-                "its folders take more than {MAX_FOLDER_DATA} bytes"
-            )));
+            return Err(ExfatError::TooManyFolders {
+                limit: MAX_FOLDER_DATA,
+            });
         }
         *budget -= bytes;
         self.read_clusters(device, clusters)
@@ -317,6 +352,12 @@ impl Volume {
 }
 
 impl Claims {
+    /// Whether the cluster with this index has been found to belong to
+    /// something.
+    fn has(&self, index: u32) -> bool {
+        self.bits[index as usize / 8] & (1 << (index % 8)) != 0
+    }
+
     /// Records that `cluster` belongs to `what`, unless it cannot.
     fn take(&mut self, volume: &Volume, cluster: u32, what: &str) -> Result<(), ExfatError> {
         if !volume.is_valid_cluster(cluster) {
